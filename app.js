@@ -1,7 +1,7 @@
 /* App de campo — WM e TR - Paquetá (mesma área, rebanhos separados). Telas estáticas; dados vão para a caixa postal no Google do Wagner.
    Sem sinal: guarda no celular (fila) e envia depois, sem duplicar (cada lançamento tem um código único). */
 "use strict";
-const VERSAO = "1.7.0";
+const VERSAO = "1.7.1";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -404,6 +404,20 @@ TELAS.consulta = async () => {
   const bc = $("#busca-c"); if (bc) bc.onchange = () => { guarda.gravar("consulta_busca", bc.value.trim()); TELAS.consulta(); };
   const bt = $("#busca-ct"); if (bt) bt.onchange = () => { guarda.gravar("contato_busca", bt.value.trim()); TELAS.consulta(); };
 };
+/* v1.7.1: mãe e crias na ficha; tocar abre a ficha delas (só animais que estão no rebanho têm ficha) */
+const idadeC = m => m == null ? "" : m < 1 ? "menos de 1 mês" : m < 24 ? m + (m === 1 ? " mês" : " meses") : Math.floor(m / 12) + " anos" + (m % 12 ? " e " + m % 12 + (m % 12 === 1 ? " mês" : " meses") : "");
+function blocoFamilia(a, c) {
+  if (a.mae_brinco === undefined && !a.crias_lista) return "";
+  const fichas = c.fichas || {}, reb = c.rebanho || [];
+  const item = (b, cod, nome, linhas) => {
+    const r = reb.find(x => x.brinco === b) || { brinco: b, fotos: [] };
+    const tem = !!fichas[b];
+    return `<button class="item-animal" ${tem ? `data-ficha-f="${esc(b)}"` : "disabled"}>${miniCapa(r)}<div><b>${esc(cod)}${nome ? " " + esc(nome) : ""}</b>${linhas.filter(Boolean).map(l => `<small>${esc(l)}</small>`).join("")}</div><span class="lado">${tem ? "›" : ""}</span></button>`;
+  };
+  const mae = a.mae_brinco ? item(a.mae_brinco, a.mae || a.mae_brinco, "", [fichas[a.mae_brinco] ? "" : "fora do rebanho (sem ficha)"]) : "";
+  const crias = (a.crias_lista || []).map(x => item(x.brinco, x.codigo, x.nome, [[x.categoria, x.sexo === "F" ? "fêmea" : x.sexo === "M" ? "macho" : "", x.fisico ? "brinco " + x.fisico : ""].filter(Boolean).join(" · "), [x.nascimento ? "nasceu " + x.nascimento : "", idadeC(x.idade_meses)].filter(Boolean).join(" · "), x.situacao ? "saiu: " + x.situacao : ""]));
+  return `${mae ? `<h2>Mãe</h2><div class="cartao">${mae}</div>` : ""}${a.crias_lista && (a.crias_lista.length || ["vaca", "novilha", "touro"].includes(a.categoria)) ? `<h2>Crias (${a.crias_lista.length})</h2><div class="cartao">${crias.join("") || `<p class="sub">Nenhuma cria cadastrada.</p>`}</div>` : ""}`;
+}
 TELAS.ficha = async ({ brinco } = {}) => {
   const { r, c } = await dadosConsulta();
   brinco = brinco || guarda.ler("consulta_ficha", "");
@@ -411,7 +425,7 @@ TELAS.ficha = async ({ brinco } = {}) => {
   const f = (c.fichas || {})[brinco];
   if (!f) throw new Error("Ficha não encontrada nesta propriedade.");
   const a = f.cadastro || {};
-  const cad = [["Código", a.codigo], ["Brinco físico", a.brinco_fisico], ["Categoria", a.categoria], ["Sexo", a.sexo === "F" ? "Fêmea" : a.sexo === "M" ? "Macho" : a.sexo], ["Raça", [a.raca, a.grau_sangue].filter(Boolean).join(" ")], ["Pelagem", a.pelagem], ["Nascimento", a.nascimento ? a.nascimento + (a.nasc_estimado ? " (estimada)" : "") : ""], ["Idade estimada", a.idade_estimada], ["Mãe", a.mae], ["Pai", a.pai], ["Crias", a.crias], ["Registro", a.registro], ["Origem", a.origem], ["Entrada", a.data_entrada], ["Peso", a.peso_kg && a.peso_kg + " kg"], ["ECC", a.ecc]].filter(x => x[1]);
+  const cad = [["Código", a.codigo], ["Brinco físico", a.brinco_fisico], ["Categoria", a.categoria], ["Sexo", a.sexo === "F" ? "Fêmea" : a.sexo === "M" ? "Macho" : a.sexo], ["Raça", [a.raca, a.grau_sangue].filter(Boolean).join(" ")], ["Pelagem", a.pelagem], ["Nascimento", a.nascimento ? a.nascimento + (a.nasc_estimado ? " (estimada)" : "") : ""], ["Idade estimada", a.idade_estimada], ["Mãe", a.mae_brinco !== undefined ? "" : a.mae], ["Pai", a.pai], ["Crias", a.crias_lista ? "" : a.crias], ["Registro", a.registro], ["Origem", a.origem], ["Entrada", a.data_entrada], ["Peso", a.peso_kg && a.peso_kg + " kg"], ["ECC", a.ecc]].filter(x => x[1]);
   const anR = animais(r).find(x => x.brinco === brinco) || { brinco, fotos: f.fotos || [] };
   const fsF = fotosDoAnimal(anR);
   app.innerHTML = `<button class="voltar" id="voltar-c">‹ Consulta</button><h1>${esc(a.codigo)} ${esc(a.nome || "")}</h1>
@@ -421,6 +435,7 @@ TELAS.ficha = async ({ brinco } = {}) => {
     ${(f.alertas || []).length ? `<h2>Próximos passos</h2><div class="cartao">${f.alertas.map(x => `<div class="alerta"><span class="ponto p-${x.atrasado ? "vermelho" : "azul"}"></span><div><b>${esc(x.tipo)} · ${esc(x.data)}</b><small>${esc(x.texto)}</small></div></div>`).join("")}</div>` : ""}
     ${(f.leite30 || []).length ? `<h2>Leite (30 dias)</h2><div class="cartao">${barras(f.leite30.slice().reverse().map(x => ({ r: x.curta || x.data, v: x.litros })), " L")}</div>` : ""}
     <h2>Cadastro</h2><div class="cartao">${cad.map(([k, v]) => linhaR(k, v)).join("")}${a.observacoes ? `<p class="sub">${esc(a.observacoes)}</p>` : ""}</div>
+    ${blocoFamilia(a, c)}
     ${(f.lactacoes || []).length ? `<h2>Lactações</h2><div class="cartao">${tabC(f.lactacoes.map(l => ({ ...l, pl: l.pl305 != null ? num1(l.pl305, 0) + (l.pl305_tipo === "parcial" ? " parc." : "") : (l.pl305_tipo === "faltam lançamentos" ? "falta dado" : "—"), ps: l.persist != null ? l.persist + "%" : "—" })), [["n", "Nº"], ["inicio", "Início"], ["del", "DEL"], ["litros", "Litros"], ["media", "Média"], ["pl", "305 d"], ["ps", "Persist."]])}</div>` : ""}
     <h2>Reprodução</h2><div class="cartao">${tabC((f.repro || []).slice().reverse(), [["data_br", "Data"], ["evento", "Evento"], ["detalhe", "Detalhe"], ["resultado", "Resultado"]])}</div>
     <h2>Sanidade</h2><div class="cartao">${tabC((f.sanidade || []).slice().reverse(), [["data_br", "Data"], ["tipo", "Tipo"], ["produto", "Produto"], ["liberacao_leite_br", "Leite liberado"]])}</div>
@@ -429,6 +444,7 @@ TELAS.ficha = async ({ brinco } = {}) => {
     ${f.memoria ? `<h2>Ficha (contexto)</h2><div class="cartao pre">${esc(f.memoria.replace(/^#.*\n/, "").trim())}</div>` : ""}`;
   $("#voltar-c").onclick = () => ir("consulta");
   $("#ver-fotos").onclick = () => { guarda.gravar("fotos_volta", "ficha"); ir("fotos", { brinco }); };
+  $$("[data-ficha-f]").forEach(x => x.onclick = () => ir("ficha", { brinco: x.dataset.fichaF }));
   encherFotos(app);
 };
 
