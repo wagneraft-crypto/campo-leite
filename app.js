@@ -1,7 +1,7 @@
 /* App de campo — WM e TR - Paquetá (mesma área, rebanhos separados). Telas estáticas; dados vão para a caixa postal no Google do Wagner.
    Sem sinal: guarda no celular (fila) e envia depois, sem duplicar (cada lançamento tem um código único). */
 "use strict";
-const VERSAO = "1.7.1";
+const VERSAO = "1.7.2";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -960,7 +960,7 @@ function limparPend(r) {
     const pp = r && r.propriedades && r.propriedades[p.prop]; if (!pp) return true;
     const a = (pp.animais || []).find(x => x.brinco === p.brinco); if (!a || !a.fotos) return true;
     if (p.acao === "nova") return !a.fotos.includes(p.foto);
-    if (p.acao === "remover") return a.fotos.includes(p.foto);
+    if (p.acao === "remover") return a.fotos.includes(p.foto) || Date.now() - p.quando < 30 * 60000;
     return a.fotos[0] !== p.foto;
   });
   guarda.gravar("fotos_pend", manter);
@@ -1013,7 +1013,7 @@ TELAS.fotos = async ({ brinco } = {}) => {
   app.innerHTML = `<button class="voltar" id="voltar-f">‹ Voltar</button><h1>${esc(a.codigo || a.brinco)} ${esc(a.nome || "")}</h1>
     <p class="sub">${esc([a.fisico ? "brinco " + a.fisico : "", a.categoria, a.estado].filter(Boolean).join(" · "))}</p>
     ${fs.length ? `<div class="galeria">${fs.map((f, i) => `<figure class="${i === 0 ? "capa" : ""}">${imgF(f, "foto-g")}<figcaption>${i === 0 ? "<b>Capa</b>" : "Foto " + (i + 1)}${f.pend ? ` · ⏳ ${esc(f.pend)}` : ""}</figcaption>
-      ${dono && !f.pend ? `<div class="acoes-foto">${i ? `<button class="btn peq" data-capa="${esc(f.id)}">Tornar capa</button>` : ""}<button class="btn peq" data-tirar="${esc(f.id)}">Tirar</button></div>` : ""}</figure>`).join("")}</div>`
+      ${dono ? `<div class="acoes-foto">${i && !f.pend ? `<button class="btn peq" data-capa="${esc(f.id)}">Tornar capa</button>` : ""}<button class="btn peq excluir" data-tirar="${esc(f.id)}">🗑️ Excluir</button></div>` : ""}</figure>`).join("")}</div>`
       : `<div class="cartao"><p class="sub">Este animal ainda não tem foto.</p></div>`}
     ${fs.some(f => f.pend) ? `<p class="nota">⏳ = mudança feita neste celular; entra na fazenda quando o notebook sincronizar (a cada 10 min com ele ligado).</p>` : ""}
     ${dono ? (fs.length < MAX_FOTOS ? `<h2>Colocar foto (${fs.length} de ${MAX_FOTOS})</h2><form id="f" class="cartao">
@@ -1021,12 +1021,12 @@ TELAS.fotos = async ({ brinco } = {}) => {
       <label class="btn larga">🖼️ Escolher da galeria<input type="file" name="gal" accept="image/*" hidden></label>
       <label class="chk-capa"><input type="checkbox" name="capa" ${fs.length ? "" : "checked disabled"}> Usar como capa</label>
       <p class="nota">Dica: o animal inteiro, de lado, com o brinco aparecendo. A foto vai com sinal de internet.</p><div id="msg"></div></form>`
-      : `<p class="nota">Já tem ${MAX_FOTOS} fotos (o máximo). Para colocar outra, tire uma.</p>`) : ""}`;
+      : `<p class="nota">Já tem ${MAX_FOTOS} fotos (o máximo). Para colocar outra, exclua uma.</p>`) : ""}`;
   $("#voltar-f").onclick = () => { if (veio === "ficha") ir("ficha", { brinco }); else ir("animais"); };
   $$(".foto-g").forEach(im => im.onclick = () => { if (im.src) { const v = document.createElement("div"); v.className = "visor"; v.innerHTML = `<img src="${im.src}" alt="">`; v.onclick = () => v.remove(); document.body.append(v); } });
   const pend = (acao, foto, extra = {}) => { const l = fotosPend(); l.push({ prop: prop(), brinco, acao, foto, quando: Date.now(), ...extra }); guarda.gravar("fotos_pend", l); };
   $$("[data-capa]").forEach(b => b.onclick = () => { enfileirar("foto", { acao: "capa", foto: b.dataset.capa, brinco }); pend("capa", b.dataset.capa); aviso("Nova capa marcada ✔"); TELAS.fotos({ brinco }); });
-  $$("[data-tirar]").forEach(b => b.onclick = () => { if (!confirm("Tirar esta foto do animal? (no notebook ela vai para a lixeira e pode ser recuperada)")) return; enfileirar("foto", { acao: "remover", foto: b.dataset.tirar, brinco }); pend("remover", b.dataset.tirar); aviso("Foto tirada ✔"); TELAS.fotos({ brinco }); });
+  $$("[data-tirar]").forEach(b => b.onclick = () => { if (!confirm("Excluir esta foto do animal? (no notebook ela vai para a lixeira e pode ser recuperada)")) return; enfileirar("foto", { acao: "remover", foto: b.dataset.tirar, brinco }); guarda.gravar("fotos_pend", fotosPend().filter(x => !(x.acao === "nova" && x.foto === b.dataset.tirar))); pend("remover", b.dataset.tirar); aviso("Foto excluída ✔"); TELAS.fotos({ brinco }); });
   const f = $("#f");
   if (f) $$("input[type=file]", f).forEach(inp => inp.onchange = async () => {
     const arq = inp.files[0], msg = $("#msg"); if (!arq) return;

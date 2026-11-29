@@ -202,3 +202,4 @@ label.btn { display: flex; align-items: center; justify-content: center; margin-
 .faixa-fotos span:last-child { margin-left: auto; font-weight: 600; font-size: 15px; }
 .visor { position: fixed; inset: 0; background: rgba(0, 0, 0, .92); z-index: 50; display: flex; align-items: center; justify-content: center; }
 .visor img { max-width: 100%; max-height: 100%; }
+.acoes-foto .btn.excluir { color: var(--verm); }
