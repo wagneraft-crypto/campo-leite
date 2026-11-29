@@ -1,7 +1,7 @@
 /* App de campo — WM e TR - Paquetá (mesma área, rebanhos separados). Telas estáticas; dados vão para a caixa postal no Google do Wagner.
    Sem sinal: guarda no celular (fila) e envia depois, sem duplicar (cada lançamento tem um código único). */
 "use strict";
-const VERSAO = "1.7.3";
+const VERSAO = "1.8.0";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -316,6 +316,44 @@ function blocoConcentradoC(k) {
   return `<h2>Ração na ordenha (${esc(k.ini)} a ${esc(k.fim)})</h2><div class="cartao">${linhaR("Lote", `${num1(lo.kg_dia)} kg/dia · ${num1(lo.kg_vaca_dia)} kg/vaca`)}${linhaR("Leite por kg de ração", lo.litros_por_kg != null ? num1(lo.litros_por_kg, 2) + " L" : "—")}
     ${tabC(k.vacas.map(x => ({ v: x.codigo, l: num1(x.litros_dia), k: num1(x.kg_dia), r: x.litros_por_kg != null ? num1(x.litros_por_kg, 2) : "—" })), [["v", "Vaca"], ["l", "L/dia"], ["k", "kg/dia"], ["r", "L por kg"]])}</div>`;
 }
+/* v1.8.0: leite dia a dia em escadinha (total do dia → manhã/tarde → cada vaca). Números do notebook
+   (leite.py leite_dias_detalhe); aqui só se mostra. Vaca não medida fica com "—". */
+const litrosC = v => v == null ? "—" : num1(v, Number.isInteger(+v) ? 0 : 1) + " L";
+const SEMANA_C = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+const semanaC = iso => SEMANA_C[new Date(iso + "T12:00:00").getDay()];
+function detalheDiaC(x) {
+  const varios = x.ordenhas.length > 1, lotes = x.ordenhas.some(o => o.lotes.length > 1);
+  const obs = x.ordenhas.flatMap(o => o.lotes.flatMap(l => l.obs.map(t => `${o.nome}${lotes ? " · " + l.lote_nome : ""}: ${t}`)));
+  const parc = x.ordenhas.flatMap(o => o.lotes.filter(l => l.total && Math.abs(l.total - l.soma_vacas) >= 0.05).map(l => `${o.nome}: ${litrosC(l.total)} no total${l.vacas_medidas ? `, ${litrosC(l.soma_vacas)} medidos por vaca` : ", sem medir por vaca"}`));
+  const dest = x.ordenhas.flatMap(o => o.lotes.filter(l => l.descartado_l || l.bezerras_l).map(l => `${o.nome}: ${[l.descartado_l ? "descartado " + litrosC(l.descartado_l) : "", l.bezerras_l ? "bezerras " + litrosC(l.bezerras_l) : ""].filter(Boolean).join(" · ")}`));
+  return `<div class="dia-total"><span>Total do dia</span><b>${litrosC(x.total)}</b></div>
+    ${x.parcial ? `<p class="atrasado">Parcial: falta ${esc(x.faltam.join(" e "))}</p>` : ""}
+    ${x.ordenhas.map(o => linhaR(o.nome + (o.lotes.length > 1 ? " (" + o.lotes.map(l => l.lote_nome + " " + litrosC(l.total)).join(" · ") + ")" : ""), litrosC(o.total))).join("")}
+    ${linhaR("Média por vaca", x.media_vaca != null ? litrosC(x.media_vaca) + " (" + x.vacas_dia + " vacas)" : x.parcial ? "sai com o dia completo" : "—")}
+    ${x.individual ? `<b class="dia-sub">Por vaca</b><div class="rolagem"><table class="tab tab-dia"><tr><th>Vaca</th>${x.cods.map(c => `<th class="n">${esc(x.nomes_ordenha[c])}</th>`).join("")}${varios ? `<th class="n">Dia</th>` : ""}</tr>${x.vacas.map(v => `<tr data-ficha="${esc(v.brinco)}"><td><b>${esc(v.codigo)}</b>${v.nome ? " " + esc(v.nome) : ""}${v.situacoes.length ? `<small class="sub" style="display:block">${esc(v.situacoes.join(" · "))}</small>` : ""}</td>${x.cods.map(c => `<td class="n">${v.por_ordenha[c] != null ? litrosC(v.por_ordenha[c]) : "—"}</td>`).join("")}${varios ? `<td class="n"><b>${litrosC(v.total)}</b></td>` : ""}</tr>`).join("")}</table></div>` : `<p class="sub">Neste dia o leite foi lançado só no total (sem medir vaca por vaca).</p>`}
+    ${parc.length ? `<p class="nota">Nem todas as vacas medidas — ${esc(parc.join(" · "))}.</p>` : ""}
+    ${dest.length ? `<p class="nota">Destino: ${esc(dest.join(" · "))}</p>` : ""}
+    ${obs.length ? `<p class="nota"><b>Obs.:</b> ${esc(obs.join(" · "))}</p>` : ""}`;
+}
+function blocoDiaC(dias) {
+  if (!dias.length) return "";
+  const pedido = guarda.ler("leite_dia", "");
+  const sel = dias.find(x => x.d === pedido) || dias[0], i = dias.indexOf(sel);
+  const ant = dias[i + 1], prox = dias[i - 1];
+  const resumoO = x => x.ordenhas.map(o => o.nome.slice(0, 1) + " " + litrosC(o.total)).join(" · ");
+  return `<h2>Leite do dia</h2><div class="cartao">
+    <div class="dia-nav"><button class="btn peq" ${ant ? `data-dia="${ant.d}"` : "disabled"}>‹</button><input type="date" id="dia-c" value="${sel.d}" min="${dias[dias.length - 1].d}" max="${dias[0].d}"><button class="btn peq" ${prox ? `data-dia="${prox.d}"` : "disabled"}>›</button></div>
+    <p class="sub" style="text-align:center">${esc(semanaC(sel.d))}, ${brData(sel.d)}${pedido && pedido !== sel.d ? ` · sem leite em ${brData(pedido)}` : ""}</p>
+    ${detalheDiaC(sel)}</div>
+    <h2>Outros dias</h2><div class="cartao">${dias.slice(0, guarda.ler("leite_dias_n", 15)).filter(x => x.d !== sel.d).map(x => `<details class="dia"><summary><span>${esc(semanaC(x.d))} ${brData(x.d).slice(0, 5)}</span><b>${litrosC(x.total)}</b><small>${esc(resumoO(x))}${x.parcial ? " · parcial" : ""}</small></summary>${detalheDiaC(x)}</details>`).join("")}
+    ${dias.length > guarda.ler("leite_dias_n", 15) ? `<button class="btn peq" id="dias-mais">Ver mais dias</button>` : ""}
+    <p class="nota">Toque num dia para abrir manhã, tarde e cada vaca.</p></div>`;
+}
+function ligarDiaC(dias) {
+  const di = $("#dia-c"); if (di) di.onchange = () => { if (di.value) { guarda.gravar("leite_dia", di.value); TELAS.consulta(); } };
+  $$("[data-dia]").forEach(b => b.onclick = () => { guarda.gravar("leite_dia", b.dataset.dia); TELAS.consulta(); });
+  const dm = $("#dias-mais"); if (dm) dm.onclick = () => { guarda.gravar("leite_dias_n", guarda.ler("leite_dias_n", 15) + 30); TELAS.consulta(); };
+}
 async function dadosConsulta() {
   if (!ehDono()) throw new Error(visaoFunc() ? "Na visão do funcionário a consulta não aparece. Volte à visão do dono no Início." : "A consulta é só para o dono.");
   if (!prop()) throw new Error("Escolha a propriedade no Início.");
@@ -351,7 +389,7 @@ TELAS.consulta = async () => {
     const ini = pts.length ? pts[0].d : "";
     const mcs = ((c.leite && c.leite.marcos) || []).filter(m => m.d >= ini);
     const vals = pts.map(x => x.v), med = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
-    corpo = `<h2>Leite por dia</h2><div class="cartao"><div class="chips">${[[15, "15 dias"], [30, "30 dias"], [60, "60 dias"], [90, "90 dias"]].map(([n, t]) => `<button data-per="${n}" class="${per === n ? "on" : ""}">${t}</button>`).join("")}</div>
+    corpo = `${blocoDiaC((c.leite && c.leite.dias) || [])}<h2>Leite por dia</h2><div class="cartao"><div class="chips">${[[15, "15 dias"], [30, "30 dias"], [60, "60 dias"], [90, "90 dias"]].map(([n, t]) => `<button data-per="${n}" class="${per === n ? "on" : ""}">${t}</button>`).join("")}</div>
       ${pts.length ? graficoLinha(pts, mcs) + `<div class="resumo-linha"><span>Média no período</span><b>${num1(med)} por dia</b></div><div class="resumo-linha"><span>Maior · menor dia</span><b>${num1(Math.max(...vals))} · ${num1(Math.min(...vals))}</b></div>
       <p class="nota">Linha cheia: litros do dia (quando só há a pesagem do leiteiro, os kg). Tracejada: média de 7 dias.${mcs.length ? " Números no gráfico = marcos de manejo (lista abaixo)." : ""}</p>` : `<p class="sub">Sem leite lançado.</p>`}</div>
       ${mcs.length ? `<h2>Marcos de manejo no período</h2><div class="cartao">${mcs.map((m, i) => linhaR(`${i + 1}. ${brData(m.d)}`, m.txt)).join("")}</div>` : ""}
@@ -397,6 +435,7 @@ TELAS.consulta = async () => {
   $$("[data-aba]").forEach(x => x.onclick = () => { guarda.gravar("consulta_aba", x.dataset.aba); TELAS.consulta(); });
   $$("[data-g]").forEach(x => x.onclick = () => { guarda.gravar("consulta_grupo", x.dataset.g); TELAS.consulta(); });
   $$("[data-per]").forEach(x => x.onclick = () => { guarda.gravar("leite_periodo", Number(x.dataset.per)); TELAS.consulta(); });
+  ligarDiaC((c.leite && c.leite.dias) || []);
   const ld = $("#lancar-din"); if (ld) ld.onclick = () => ir("dinheiro");
   const ft = $("#fin-todos"); if (ft) ft.onclick = () => { guarda.gravar("fin_todos", !guarda.ler("fin_todos", false)); TELAS.consulta(); };
   $$("[data-ficha]").forEach(x => x.onclick = () => ir("ficha", { brinco: x.dataset.ficha }));

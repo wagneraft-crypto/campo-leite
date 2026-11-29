@@ -203,3 +203,19 @@ label.btn { display: flex; align-items: center; justify-content: center; margin-
 .visor { position: fixed; inset: 0; background: rgba(0, 0, 0, .92); z-index: 50; display: flex; align-items: center; justify-content: center; }
 .visor img { max-width: 100%; max-height: 100%; }
 .acoes-foto .btn.excluir { color: var(--verm); }
+
+/* v1.8.0 leite do dia em escadinha */
+.dia-nav { display: flex; gap: 8px; align-items: center; justify-content: center; }
+.dia-nav input { flex: 1; max-width: 190px; margin: 0; }
+.dia-total { display: flex; justify-content: space-between; align-items: baseline; padding: 6px 0; font-size: 17px; }
+.dia-total b { font-size: 26px; }
+.dia-sub { display: block; margin: 12px 0 4px; }
+.tab-dia th { text-align: left; font-size: 13px; padding: 4px; color: var(--txt2, inherit); }
+.tab-dia th.n { text-align: right; }
+details.dia { border-bottom: 1px solid var(--borda); padding: 4px 0; }
+details.dia summary { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 8px 0; cursor: pointer; list-style: none; }
+details.dia summary::-webkit-details-marker { display: none; }
+details.dia summary::after { content: "›"; grid-column: 2; grid-row: 1; justify-self: end; display: none; }
+details.dia summary small { grid-column: 1 / -1; color: var(--txt2, inherit); opacity: .8; }
+details.dia[open] summary b { color: var(--prim); }
+details.dia > :not(summary) { margin-left: 4px; }
