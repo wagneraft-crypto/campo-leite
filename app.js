@@ -1,7 +1,7 @@
 /* App de campo — WM e TR - Paquetá (mesma área, rebanhos separados). Telas estáticas; dados vão para a caixa postal no Google do Wagner.
    Sem sinal: guarda no celular (fila) e envia depois, sem duplicar (cada lançamento tem um código único). */
 "use strict";
-const VERSAO = "1.7.2";
+const VERSAO = "1.7.3";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -419,6 +419,7 @@ function blocoFamilia(a, c) {
   return `${mae ? `<h2>Mãe</h2><div class="cartao">${mae}</div>` : ""}${a.crias_lista && (a.crias_lista.length || ["vaca", "novilha", "touro"].includes(a.categoria)) ? `<h2>Crias (${a.crias_lista.length})</h2><div class="cartao">${crias.join("") || `<p class="sub">Nenhuma cria cadastrada.</p>`}</div>` : ""}`;
 }
 TELAS.ficha = async ({ brinco } = {}) => {
+  if (fotosPend().length) await resumoFotos();
   const { r, c } = await dadosConsulta();
   brinco = brinco || guarda.ler("consulta_ficha", "");
   guarda.gravar("consulta_ficha", brinco);
@@ -981,9 +982,25 @@ const miniCapa = a => { const f = capaDe(a); return f ? (f.mini ? `<img class="m
 function miniDe(blobOuImg) { /* prévia 480 px para mostrar já, antes de o notebook publicar */
   return new Promise(ok => { const img = new Image(); img.onload = () => { const c = document.createElement("canvas"), m = Math.min(img.width, img.height); c.width = c.height = 480; c.getContext("2d").drawImage(img, (img.width - m) / 2, (img.height - m) / 3, m, m, 0, 0, 480, 480); ok(c.toDataURL("image/jpeg", 0.72)); }; img.onerror = () => ok(""); img.src = URL.createObjectURL(blobOuImg); });
 }
+/* v1.7.3: com foto "chegando", o app busca sozinho o resumo novo (no máximo a cada 30 s) e confere de novo a cada
+   1 min enquanto a tela de fotos/animais estiver aberta — sem precisar tocar em Atualizar */
+let fotoEnviando = false, timerFotos = null;
+function resumoFotos() {
+  const c = guarda.ler("resumo", null);
+  const velho = !c || Date.now() - (c._lido || 0) > 30000;
+  return carregarResumo(fotosPend().length > 0 && velho && navigator.onLine);
+}
+function vigiarFotos(tela, extra) {
+  clearTimeout(timerFotos);
+  if (!fotosPend().length) return;
+  timerFotos = setTimeout(() => {
+    if ((location.hash.slice(1) || "inicio") !== tela || fotoEnviando || document.hidden) return vigiarFotos(tela, extra);
+    TELAS[tela](extra).catch(() => { });
+  }, 60000);
+}
 /* rebanho de qualquer um: nome, brinco e capa; toque abre as fotos */
 TELAS.animais = async () => {
-  const r = await carregarResumo();
+  const r = await resumoFotos();
   limparPend(r);
   if (!prop()) throw new Error("Escolha a propriedade no Início.");
   const lista = animais(r), b = guarda.ler("animais_busca", "");
@@ -999,9 +1016,10 @@ TELAS.animais = async () => {
   $("#busca-an").onchange = e => { guarda.gravar("animais_busca", e.target.value.trim()); TELAS.animais(); };
   $$("[data-fotos]").forEach(x => x.onclick = () => ir("fotos", { brinco: x.dataset.fotos }));
   encherFotos(app);
+  vigiarFotos("animais");
 };
 TELAS.fotos = async ({ brinco } = {}) => {
-  const r = await carregarResumo();
+  const r = await resumoFotos();
   limparPend(r);
   brinco = brinco || guarda.ler("fotos_brinco", "");
   guarda.gravar("fotos_brinco", brinco);
@@ -1037,6 +1055,7 @@ TELAS.fotos = async ({ brinco } = {}) => {
       const { mime, b64 } = await reduzirImagem(arq, 1600);
       const mini = await miniDe(arq);
       const id = idFoto(), capa = !fs.length || $("[name=capa]", f).checked;
+      fotoEnviando = true;
       msg.innerHTML = `<p class="sub">Enviando…</p>`;
       try { await api("foto_nova", { token: sessao().token, id, mime, base64: b64, dados: { propriedade: prop(), brinco, capa, enviado_em: new Date().toISOString() } }); }
       catch (e) { throw new Error(/desconhecida/i.test(e.message) ? "A caixa postal ainda não recebe fotos: ela precisa ser atualizada (peça ao Claude)." : e.message); }
@@ -1044,8 +1063,10 @@ TELAS.fotos = async ({ brinco } = {}) => {
       aviso("Foto enviada ✔");
       TELAS.fotos({ brinco });
     } catch (er) { msg.innerHTML = `<div class="erro">${esc(er.message)}</div>`; }
+    finally { fotoEnviando = false; }
   });
   encherFotos(app);
+  vigiarFotos("fotos", { brinco });
 };
 
 /* ---------------------------------------------------------------- comprovante (dono) */
