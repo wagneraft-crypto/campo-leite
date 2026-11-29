@@ -1,7 +1,7 @@
 /* App de campo — WM e TR - Paquetá (mesma área, rebanhos separados). Telas estáticas; dados vão para a caixa postal no Google do Wagner.
    Sem sinal: guarda no celular (fila) e envia depois, sem duplicar (cada lançamento tem um código único). */
 "use strict";
-const VERSAO = "1.6.0";
+const VERSAO = "1.7.0";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -100,7 +100,7 @@ async function enviarFila() {
     const antigos = r.resultados.filter(x => !x.ok && x.erro === "tipo inválido");
     const ruins = r.resultados.filter(x => !x.ok && x.erro !== "tipo inválido");
     guarda.gravar("fila", fila().filter(x => !certos.has(x.id) && !ruins.some(y => y.id === x.id)));
-    if (antigos.length) { aviso(`${antigos.length} lançamento(s) de dinheiro guardado(s) no celular: a caixa postal precisa ser atualizada (peça ao Claude).`, 7000); enviando = false; atualizarEstado(); return; }
+    if (antigos.length) { aviso(`${antigos.length} lançamento(s) guardado(s) no celular (dinheiro ou foto): a caixa postal precisa ser atualizada (peça ao Claude).`, 7000); enviando = false; atualizarEstado(); return; }
     if (ruins.length) aviso(`${ruins.length} lançamento(s) recusado(s) pela caixa postal: ${ruins.map(x => x.erro).join(", ")}`, 6000);
     else aviso(`Enviado${certos.size > 1 ? "s" : ""} ✔ (${certos.size})`);
     if ((location.hash.slice(1) || "inicio") === "inicio") mostrar("inicio");
@@ -141,7 +141,7 @@ async function carregarResumo(forcar = false) {
 /* propriedade: WM (confinado) ou TR (TR - Paquetá, a pasto). Escolhida no Início. */
 const PROPS = { WM: { nome: "WM", titulo: "WM (confinado)", cor: "#1f6f43" }, TR: { nome: "TR - Paquetá", titulo: "TR - Paquetá (a pasto)", cor: "#9a4f12" } };
 const prop = () => { const p = guarda.ler("prop", ""); return PROPS[p] ? p : ""; };
-const TIPOS_COM_PROP = ["leite", "trato", "ocorrencia", "financeiro"];
+const TIPOS_COM_PROP = ["leite", "trato", "ocorrencia", "financeiro", "foto"];
 const animais = r => { const p = prop(); if (!r || !p) return []; const pp = r.propriedades && r.propriedades[p]; return pp ? (pp.animais || []) : (p === "WM" ? (r.animais || []) : []); };
 /* Números da propriedade escolhida. Sem "propriedades" (caixa postal antiga), só a WM tem números — nunca mostrar
    os da WM quando a escolhida é a TR. */
@@ -251,6 +251,7 @@ TELAS.inicio = async () => {
       <button class="botao-grande" data-ir="ocorrencia"><span class="ic">🐄</span><b>Ocorrência</b><small>cio, parto, doente, remédio</small></button>
       <button class="botao-grande" data-ir="chuva"><span class="ic">🌧️</span><b>Chuva</b><small>pluviômetro</small></button>
       <button class="botao-grande" data-ir="batida"><span class="ic">🥣</span><b>Ração (batida)</b><small>lista de pesagem</small></button>
+      <button class="botao-grande" data-animais="1"><span class="ic">📷</span><b>Animais</b><small>fotos e nomes</small></button>
     </div>
     ${dono ? `<h2>Gestão${nomeP ? " — " + esc(nomeP) : ""}</h2><div class="grade">
       <button class="botao-grande" data-aba-c="rebanho"><span class="ic">🐮</span><b>Rebanho</b><small>animais e fichas</small></button>
@@ -272,6 +273,7 @@ TELAS.inicio = async () => {
     ${dono && dp.antigo ? `<p class="sub">Os números da ${esc(nomeP)} aparecem depois que a caixa postal for atualizada (versão 1.3).</p>` : ""}
     <div class="rodape"><button id="atualizar">Atualizar</button> · <button id="aparencia">Aparência</button> · <button id="sair">Sair</button>${s.papel === "dono" ? `<br><button id="previa">${previa ? "Voltar à visão do dono" : "👁 Ver como funcionário"}</button>` : ""}<br>versão ${VERSAO}</div>`;
   $$("[data-ir]").forEach(b => b.onclick = () => ir(b.dataset.ir));
+  $$("[data-animais]").forEach(b => b.onclick = () => { if (!prop()) return aviso("Escolha a propriedade acima."); guarda.gravar("fotos_volta", "animais"); ir("animais"); });
   $$("[data-aba-c]").forEach(b => b.onclick = () => { if (!prop()) return aviso("Escolha a propriedade acima."); guarda.gravar("consulta_aba", b.dataset.abaC); ir("consulta"); });
   const trocaPrevia = () => { guarda.gravar("visao_func", !visaoFunc()); aviso(visaoFunc() ? "Agora você vê o app como o funcionário." : "De volta à visão do dono."); mostrar("inicio"); };
   const bp = $("#previa"); if (bp) bp.onclick = trocaPrevia;
@@ -341,7 +343,7 @@ TELAS.consulta = async () => {
     corpo = `<input id="busca-c" placeholder="Brinco, nome ou mãe" value="${esc(b)}">
       <div class="chips"><button data-g="todos" class="${f === "todos" ? "on" : ""}">Todos ${(c.rebanho || []).length}</button>${Object.entries(GRUPOS_C).filter(([g]) => cont[g]).map(([g, n]) => `<button data-g="${g}" class="${f === g ? "on" : ""}">${n} ${cont[g]}</button>`).join("")}</div>
       ${Object.keys(MARCAS_C).some(g => cont[g]) ? `<div class="chips"><span class="sub">Reprodução:</span>${Object.entries(MARCAS_C).filter(([g]) => cont[g]).map(([g, n]) => `<button data-g="${g}" class="${f === g ? "on" : ""}">${n} ${cont[g]}</button>`).join("")}</div>` : ""}
-      <div class="cartao">${lista.length ? lista.map(a => `<button class="item-animal" data-ficha="${esc(a.brinco)}"><div><b>${esc(a.codigo)}${a.nome ? " " + esc(a.nome) : ""}</b><small>${esc([a.fisico ? "brinco " + a.fisico : "sem brinco", a.categoria, GRUPOS_C[a.grupo] && a.grupo !== "novilhas" && a.grupo !== "bezerras" && a.grupo !== "bezerros" ? GRUPOS_C[a.grupo] : "", a.n_lact ? a.n_lact + "ª lact." : "", a.del != null ? "DEL " + a.del : "", a.dea != null ? "DEA " + a.dea + (c.meta_dea && a.dea > c.meta_dea ? " ●" : "") : "", a.mae ? "mãe " + a.mae : ""].filter(Boolean).join(" · "))}</small>${a.repro === "prenhe" ? `<small>Prenhe${a.dias_gestacao != null ? " há " + a.dias_gestacao + " d" : ""}${a.parto_previsto ? " · parto " + esc(a.parto_previsto) + esc(prazoC(a.dias_parto)) : ""}</small>` : a.repro === "coberta" ? `<small>Coberta — aguardando diagnóstico</small>` : a.repro === "vazia" ? `<small>Vazia</small>` : ""}${a.proximo ? `<small class="${a.proximo.atrasado ? "atrasado" : ""}">${esc(a.proximo.data)} · ${esc(a.proximo.tipo)}${esc(prazoC(a.dias_prox))}</small>` : ""}${a.carencia_ate ? `<small class="atrasado">Leite em carência até ${esc(a.carencia_ate)}</small>` : ""}${a.descarte_previsto ? `<small class="atrasado">Descarte previsto ${esc(a.descarte_previsto)}${a.descarte_motivo ? " — " + esc(a.descarte_motivo) : ""}</small>` : ""}${a.meta_peso != null ? `<small class="${a.abaixo_meta ? "atrasado" : ""}">${a.peso != null ? esc(num1(a.peso, 0)) + " kg · " : ""}meta ${esc(num1(a.meta_peso, 0))} kg (${a.pct_meta}%)</small>` : ""}</div><span class="lado">${a.media7 != null ? esc(num1(a.media7)) + " L" : a.idade_meses != null ? a.idade_meses + " m" : ""} ›</span></button>`).join("") : `<p class="sub">Nenhum animal.</p>`}</div>`;
+      <div class="cartao">${lista.length ? lista.map(a => `<button class="item-animal" data-ficha="${esc(a.brinco)}">${miniCapa(a)}<div><b>${esc(a.codigo)}${a.nome ? " " + esc(a.nome) : ""}</b><small>${esc([a.fisico ? "brinco " + a.fisico : "sem brinco", a.categoria, GRUPOS_C[a.grupo] && a.grupo !== "novilhas" && a.grupo !== "bezerras" && a.grupo !== "bezerros" ? GRUPOS_C[a.grupo] : "", a.n_lact ? a.n_lact + "ª lact." : "", a.del != null ? "DEL " + a.del : "", a.dea != null ? "DEA " + a.dea + (c.meta_dea && a.dea > c.meta_dea ? " ●" : "") : "", a.mae ? "mãe " + a.mae : ""].filter(Boolean).join(" · "))}</small>${a.repro === "prenhe" ? `<small>Prenhe${a.dias_gestacao != null ? " há " + a.dias_gestacao + " d" : ""}${a.parto_previsto ? " · parto " + esc(a.parto_previsto) + esc(prazoC(a.dias_parto)) : ""}</small>` : a.repro === "coberta" ? `<small>Coberta — aguardando diagnóstico</small>` : a.repro === "vazia" ? `<small>Vazia</small>` : ""}${a.proximo ? `<small class="${a.proximo.atrasado ? "atrasado" : ""}">${esc(a.proximo.data)} · ${esc(a.proximo.tipo)}${esc(prazoC(a.dias_prox))}</small>` : ""}${a.carencia_ate ? `<small class="atrasado">Leite em carência até ${esc(a.carencia_ate)}</small>` : ""}${a.descarte_previsto ? `<small class="atrasado">Descarte previsto ${esc(a.descarte_previsto)}${a.descarte_motivo ? " — " + esc(a.descarte_motivo) : ""}</small>` : ""}${a.meta_peso != null ? `<small class="${a.abaixo_meta ? "atrasado" : ""}">${a.peso != null ? esc(num1(a.peso, 0)) + " kg · " : ""}meta ${esc(num1(a.meta_peso, 0))} kg (${a.pct_meta}%)</small>` : ""}</div><span class="lado">${a.media7 != null ? esc(num1(a.media7)) + " L" : a.idade_meses != null ? a.idade_meses + " m" : ""} ›</span></button>`).join("") : `<p class="sub">Nenhum animal.</p>`}</div>`;
   } else if (aba === "leite") {
     const d = (c.leite && c.leite.diario) || [];
     const per = guarda.ler("leite_periodo", 30);
@@ -398,19 +400,23 @@ TELAS.consulta = async () => {
   const ld = $("#lancar-din"); if (ld) ld.onclick = () => ir("dinheiro");
   const ft = $("#fin-todos"); if (ft) ft.onclick = () => { guarda.gravar("fin_todos", !guarda.ler("fin_todos", false)); TELAS.consulta(); };
   $$("[data-ficha]").forEach(x => x.onclick = () => ir("ficha", { brinco: x.dataset.ficha }));
+  limparPend(r); encherFotos(app);
   const bc = $("#busca-c"); if (bc) bc.onchange = () => { guarda.gravar("consulta_busca", bc.value.trim()); TELAS.consulta(); };
   const bt = $("#busca-ct"); if (bt) bt.onchange = () => { guarda.gravar("contato_busca", bt.value.trim()); TELAS.consulta(); };
 };
 TELAS.ficha = async ({ brinco } = {}) => {
-  const { c } = await dadosConsulta();
+  const { r, c } = await dadosConsulta();
   brinco = brinco || guarda.ler("consulta_ficha", "");
   guarda.gravar("consulta_ficha", brinco);
   const f = (c.fichas || {})[brinco];
   if (!f) throw new Error("Ficha não encontrada nesta propriedade.");
   const a = f.cadastro || {};
   const cad = [["Código", a.codigo], ["Brinco físico", a.brinco_fisico], ["Categoria", a.categoria], ["Sexo", a.sexo === "F" ? "Fêmea" : a.sexo === "M" ? "Macho" : a.sexo], ["Raça", [a.raca, a.grau_sangue].filter(Boolean).join(" ")], ["Pelagem", a.pelagem], ["Nascimento", a.nascimento ? a.nascimento + (a.nasc_estimado ? " (estimada)" : "") : ""], ["Idade estimada", a.idade_estimada], ["Mãe", a.mae], ["Pai", a.pai], ["Crias", a.crias], ["Registro", a.registro], ["Origem", a.origem], ["Entrada", a.data_entrada], ["Peso", a.peso_kg && a.peso_kg + " kg"], ["ECC", a.ecc]].filter(x => x[1]);
+  const anR = animais(r).find(x => x.brinco === brinco) || { brinco, fotos: f.fotos || [] };
+  const fsF = fotosDoAnimal(anR);
   app.innerHTML = `<button class="voltar" id="voltar-c">‹ Consulta</button><h1>${esc(a.codigo)} ${esc(a.nome || "")}</h1>
     <p class="sub">${esc([f.estado, ...(f.linhas || [])].filter(Boolean).join(" · "))}</p>
+    <button class="faixa-fotos" id="ver-fotos">${fsF.length ? fsF.map((x, i) => x.mini ? `<img class="${i ? "" : "capa"} tem" src="${esc(x.mini)}" alt="">` : `<img class="${i ? "" : "capa"}" data-foto="${esc(x.id)}_p" alt="">`).join("") : `<span class="mini-foto vazia">📷</span>`}<span>${fsF.length ? fsF.length + " de " + MAX_FOTOS + " fotos ›" : "Colocar foto ›"}</span></button>
     ${f.carne_ate ? `<div class="erro">Carência da carne até ${esc(f.carne_ate)}</div>` : ""}
     ${(f.alertas || []).length ? `<h2>Próximos passos</h2><div class="cartao">${f.alertas.map(x => `<div class="alerta"><span class="ponto p-${x.atrasado ? "vermelho" : "azul"}"></span><div><b>${esc(x.tipo)} · ${esc(x.data)}</b><small>${esc(x.texto)}</small></div></div>`).join("")}</div>` : ""}
     ${(f.leite30 || []).length ? `<h2>Leite (30 dias)</h2><div class="cartao">${barras(f.leite30.slice().reverse().map(x => ({ r: x.curta || x.data, v: x.litros })), " L")}</div>` : ""}
@@ -422,6 +428,8 @@ TELAS.ficha = async ({ brinco } = {}) => {
     ${(f.pesagens || []).length ? `<h2>Pesagens</h2><div class="cartao">${tabC(f.pesagens.slice().reverse(), [["data_br", "Data"], ["peso", "Kg"], ["metodo", "Método"]])}</div>` : ""}
     ${f.memoria ? `<h2>Ficha (contexto)</h2><div class="cartao pre">${esc(f.memoria.replace(/^#.*\n/, "").trim())}</div>` : ""}`;
   $("#voltar-c").onclick = () => ir("consulta");
+  $("#ver-fotos").onclick = () => { guarda.gravar("fotos_volta", "ficha"); ir("fotos", { brinco }); };
+  encherFotos(app);
 };
 
 /* ---------------------------------------------------------------- gráficos (SVG simples, sem biblioteca; v1.6) */
@@ -888,6 +896,142 @@ TELAS.chuva = async () => {
     d => `Data: ${brData(d.data)}\nChuva: ${d.mm} mm${d.obs ? "\nObs.: " + d.obs : ""}`, "chuva");
 };
 
+/* ---------------------------------------------------------------- fotos dos animais (v1.7)
+   Até 4 por animal; a 1ª é a CAPA (aparece no rebanho). Só o dono coloca, troca a capa e tira; todos veem.
+   Foto nova vai direto (precisa de sinal); trocar capa/tirar vai pela fila (sem sinal também). O notebook guarda
+   na pasta do animal e publica miniatura (_p) e média (_m); o app pede essas cópias à caixa postal e guarda no celular. */
+const MAX_FOTOS = 4;
+const CACHE_FOTOS = "campo-fotos";
+const idFoto = () => { const b = new Uint8Array(6); crypto.getRandomValues(b); return [...b].map(x => x.toString(16).padStart(2, "0")).join(""); };
+const fotosMem = {};
+async function urlsFotos(nomes) {
+  const out = {}, faltam = [];
+  let cx = null; try { cx = await caches.open(CACHE_FOTOS); } catch { }
+  for (const n of [...new Set(nomes)]) {
+    if (fotosMem[n]) { out[n] = fotosMem[n]; continue; }
+    const r = cx && await cx.match("/_fotos/" + n + ".jpg");
+    if (r) { out[n] = fotosMem[n] = URL.createObjectURL(await r.blob()); continue; }
+    faltam.push(n);
+  }
+  const s = sessao();
+  if (faltam.length && s && navigator.onLine) {
+    for (let i = 0; i < faltam.length; i += 20) {
+      let j; try { j = await api("fotos", { token: s.token, nomes: faltam.slice(i, i + 20) }); } catch { break; }
+      for (const [n, b64] of Object.entries(j.fotos || {})) {
+        if (!b64) continue;
+        const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+        const blob = new Blob([u8], { type: "image/jpeg" });
+        try { if (cx) await cx.put("/_fotos/" + n + ".jpg", new Response(blob, { headers: { "Content-Type": "image/jpeg" } })); } catch { }
+        out[n] = fotosMem[n] = URL.createObjectURL(blob);
+      }
+    }
+  }
+  return out;
+}
+/* depois de montar a tela: troca cada <img data-foto="id_p"> pela foto (do celular ou da caixa postal) */
+async function encherFotos(raiz = document) {
+  const imgs = $$("img[data-foto]", raiz).filter(i => !i.src);
+  if (!imgs.length) return;
+  const u = await urlsFotos(imgs.map(i => i.dataset.foto));
+  imgs.forEach(i => { if (u[i.dataset.foto]) { i.src = u[i.dataset.foto]; i.classList.add("tem"); } });
+}
+/* mudanças feitas neste celular que o notebook ainda não processou */
+const fotosPend = () => guarda.ler("fotos_pend", []);
+function limparPend(r) {
+  const lim = Date.now() - 4 * 864e5;
+  const manter = fotosPend().filter(p => {
+    if (p.quando < lim) return false;
+    const pp = r && r.propriedades && r.propriedades[p.prop]; if (!pp) return true;
+    const a = (pp.animais || []).find(x => x.brinco === p.brinco); if (!a || !a.fotos) return true;
+    if (p.acao === "nova") return !a.fotos.includes(p.foto);
+    if (p.acao === "remover") return a.fotos.includes(p.foto);
+    return a.fotos[0] !== p.foto;
+  });
+  guarda.gravar("fotos_pend", manter);
+}
+/* lista final de fotos de um animal: a do notebook + o que foi mudado aqui e ainda não entrou */
+function fotosDoAnimal(a) {
+  let l = (a.fotos || []).map(id => ({ id }));
+  for (const p of fotosPend().filter(x => x.prop === prop() && x.brinco === a.brinco)) {
+    if (p.acao === "nova" && !l.some(x => x.id === p.foto)) { const n = { id: p.foto, mini: p.mini, pend: "chegando" }; l = p.capa ? [n, ...l] : [...l, n]; }
+    if (p.acao === "remover") l = l.filter(x => x.id !== p.foto);
+    if (p.acao === "capa") { const x = l.find(y => y.id === p.foto); if (x) { l = [x, ...l.filter(y => y !== x)]; x.pend = x.pend || "nova capa"; } }
+  }
+  return l;
+}
+const capaDe = a => { const f = fotosDoAnimal(a)[0]; return f ? f : null; };
+/* miniatura da capa (lista do rebanho); sem foto: marcador vazio */
+const miniCapa = a => { const f = capaDe(a); return f ? (f.mini ? `<img class="mini-foto tem" src="${esc(f.mini)}" alt="">` : `<img class="mini-foto" data-foto="${esc(f.id)}_p" alt="">`) : `<span class="mini-foto vazia">🐄</span>`; };
+function miniDe(blobOuImg) { /* prévia 480 px para mostrar já, antes de o notebook publicar */
+  return new Promise(ok => { const img = new Image(); img.onload = () => { const c = document.createElement("canvas"), m = Math.min(img.width, img.height); c.width = c.height = 480; c.getContext("2d").drawImage(img, (img.width - m) / 2, (img.height - m) / 3, m, m, 0, 0, 480, 480); ok(c.toDataURL("image/jpeg", 0.72)); }; img.onerror = () => ok(""); img.src = URL.createObjectURL(blobOuImg); });
+}
+/* rebanho de qualquer um: nome, brinco e capa; toque abre as fotos */
+TELAS.animais = async () => {
+  const r = await carregarResumo();
+  limparPend(r);
+  if (!prop()) throw new Error("Escolha a propriedade no Início.");
+  const lista = animais(r), b = guarda.ler("animais_busca", "");
+  const sa = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const vis = lista.filter(a => !b || sa(`${a.brinco} ${a.codigo} ${a.nome} ${a.fisico}`).includes(sa(b)));
+  const ordemCat = ["vaca", "novilha", "bezerra", "bezerro", "garrote", "touro", "boi"];
+  const cats = [...new Set(vis.map(a => a.categoria))].sort((x, y) => (ordemCat.indexOf(x) + 99) % 99 - (ordemCat.indexOf(y) + 99) % 99);
+  app.innerHTML = `${voltar()}<h1>Animais — ${esc(PROPS[prop()].nome)}</h1>
+    <p class="sub">${ehDono() ? "Toque no animal para ver, colocar ou trocar as fotos (até 4; a 1ª é a capa)." : "Toque no animal para ver as fotos."}</p>
+    <input id="busca-an" value="${esc(b)}" placeholder="Buscar por brinco ou nome" inputmode="search">
+    ${cats.map(cat => `<h2>${esc(cat || "outros")} (${vis.filter(a => a.categoria === cat).length})</h2><div class="cartao">${vis.filter(a => a.categoria === cat).map(a => `<button class="item-animal" data-fotos="${esc(a.brinco)}">${miniCapa(a)}<div><b>${esc(a.codigo || a.brinco)}${a.nome ? " " + esc(a.nome) : ""}</b><small>${esc([a.fisico ? "brinco " + a.fisico : "", a.estado].filter(Boolean).join(" · "))}</small><small>${fotosDoAnimal(a).length ? fotosDoAnimal(a).length + " foto(s)" : "sem foto"}</small></div><span class="lado">›</span></button>`).join("")}</div>`).join("") || `<p class="sub">Nenhum animal.</p>`}`;
+  ligarVoltar();
+  $("#busca-an").onchange = e => { guarda.gravar("animais_busca", e.target.value.trim()); TELAS.animais(); };
+  $$("[data-fotos]").forEach(x => x.onclick = () => ir("fotos", { brinco: x.dataset.fotos }));
+  encherFotos(app);
+};
+TELAS.fotos = async ({ brinco } = {}) => {
+  const r = await carregarResumo();
+  limparPend(r);
+  brinco = brinco || guarda.ler("fotos_brinco", "");
+  guarda.gravar("fotos_brinco", brinco);
+  const a = animais(r).find(x => x.brinco === brinco);
+  if (!a) throw new Error("Animal não encontrado nesta propriedade.");
+  const dono = ehDono(), fs = fotosDoAnimal(a);
+  const veio = guarda.ler("fotos_volta", "animais");
+  const imgF = (f, cls) => f.mini && f.pend === "chegando" ? `<img class="${cls} tem" src="${esc(f.mini)}" alt="">` : `<img class="${cls}" data-foto="${esc(f.id)}_m" alt="">`;
+  app.innerHTML = `<button class="voltar" id="voltar-f">‹ Voltar</button><h1>${esc(a.codigo || a.brinco)} ${esc(a.nome || "")}</h1>
+    <p class="sub">${esc([a.fisico ? "brinco " + a.fisico : "", a.categoria, a.estado].filter(Boolean).join(" · "))}</p>
+    ${fs.length ? `<div class="galeria">${fs.map((f, i) => `<figure class="${i === 0 ? "capa" : ""}">${imgF(f, "foto-g")}<figcaption>${i === 0 ? "<b>Capa</b>" : "Foto " + (i + 1)}${f.pend ? ` · ⏳ ${esc(f.pend)}` : ""}</figcaption>
+      ${dono && !f.pend ? `<div class="acoes-foto">${i ? `<button class="btn peq" data-capa="${esc(f.id)}">Tornar capa</button>` : ""}<button class="btn peq" data-tirar="${esc(f.id)}">Tirar</button></div>` : ""}</figure>`).join("")}</div>`
+      : `<div class="cartao"><p class="sub">Este animal ainda não tem foto.</p></div>`}
+    ${fs.some(f => f.pend) ? `<p class="nota">⏳ = mudança feita neste celular; entra na fazenda quando o notebook sincronizar (a cada 10 min com ele ligado).</p>` : ""}
+    ${dono ? (fs.length < MAX_FOTOS ? `<h2>Colocar foto (${fs.length} de ${MAX_FOTOS})</h2><form id="f" class="cartao">
+      <label class="btn larga">📷 Tirar foto agora<input type="file" name="cam" accept="image/*" capture="environment" hidden></label>
+      <label class="btn larga">🖼️ Escolher da galeria<input type="file" name="gal" accept="image/*" hidden></label>
+      <label class="chk-capa"><input type="checkbox" name="capa" ${fs.length ? "" : "checked disabled"}> Usar como capa</label>
+      <p class="nota">Dica: o animal inteiro, de lado, com o brinco aparecendo. A foto vai com sinal de internet.</p><div id="msg"></div></form>`
+      : `<p class="nota">Já tem ${MAX_FOTOS} fotos (o máximo). Para colocar outra, tire uma.</p>`) : ""}`;
+  $("#voltar-f").onclick = () => { if (veio === "ficha") ir("ficha", { brinco }); else ir("animais"); };
+  $$(".foto-g").forEach(im => im.onclick = () => { if (im.src) { const v = document.createElement("div"); v.className = "visor"; v.innerHTML = `<img src="${im.src}" alt="">`; v.onclick = () => v.remove(); document.body.append(v); } });
+  const pend = (acao, foto, extra = {}) => { const l = fotosPend(); l.push({ prop: prop(), brinco, acao, foto, quando: Date.now(), ...extra }); guarda.gravar("fotos_pend", l); };
+  $$("[data-capa]").forEach(b => b.onclick = () => { enfileirar("foto", { acao: "capa", foto: b.dataset.capa, brinco }); pend("capa", b.dataset.capa); aviso("Nova capa marcada ✔"); TELAS.fotos({ brinco }); });
+  $$("[data-tirar]").forEach(b => b.onclick = () => { if (!confirm("Tirar esta foto do animal? (no notebook ela vai para a lixeira e pode ser recuperada)")) return; enfileirar("foto", { acao: "remover", foto: b.dataset.tirar, brinco }); pend("remover", b.dataset.tirar); aviso("Foto tirada ✔"); TELAS.fotos({ brinco }); });
+  const f = $("#f");
+  if (f) $$("input[type=file]", f).forEach(inp => inp.onchange = async () => {
+    const arq = inp.files[0], msg = $("#msg"); if (!arq) return;
+    msg.innerHTML = `<p class="sub">Preparando a foto…</p>`;
+    try {
+      exigir(arq.type.startsWith("image/"), "Escolha uma foto.");
+      exigir(navigator.onLine, "Sem sinal: a foto só vai com internet. Tente quando tiver sinal.");
+      const { mime, b64 } = await reduzirImagem(arq, 1600);
+      const mini = await miniDe(arq);
+      const id = idFoto(), capa = !fs.length || $("[name=capa]", f).checked;
+      msg.innerHTML = `<p class="sub">Enviando…</p>`;
+      try { await api("foto_nova", { token: sessao().token, id, mime, base64: b64, dados: { propriedade: prop(), brinco, capa, enviado_em: new Date().toISOString() } }); }
+      catch (e) { throw new Error(/desconhecida/i.test(e.message) ? "A caixa postal ainda não recebe fotos: ela precisa ser atualizada (peça ao Claude)." : e.message); }
+      pend("nova", id, { mini, capa });
+      aviso("Foto enviada ✔");
+      TELAS.fotos({ brinco });
+    } catch (er) { msg.innerHTML = `<div class="erro">${esc(er.message)}</div>`; }
+  });
+  encherFotos(app);
+};
+
 /* ---------------------------------------------------------------- comprovante (dono) */
 TELAS.comprovante = async () => {
   if (!ehDono()) return ir("inicio");
@@ -915,11 +1059,11 @@ TELAS.comprovante = async () => {
   };
 };
 function paraBase64(blob) { return new Promise((ok, falha) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1]); fr.onerror = falha; fr.readAsDataURL(blob); }); }
-async function reduzirImagem(arq) {
+async function reduzirImagem(arq, max = 1800) {
   const url = URL.createObjectURL(arq);
   try {
     const img = await new Promise((ok, falha) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => falha(new Error("Não consegui abrir a foto.")); i.src = url; });
-    const max = 1800, k = Math.min(1, max / Math.max(img.width, img.height));
+    const k = Math.min(1, max / Math.max(img.width, img.height));
     const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
     c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
     const blob = await new Promise(ok => c.toBlob(ok, "image/jpeg", 0.8));
