@@ -1,7 +1,7 @@
 /* App de campo — WM e TR - Paquetá (mesma área, rebanhos separados). Telas estáticas; dados vão para a caixa postal no Google do Wagner.
    Sem sinal: guarda no celular (fila) e envia depois, sem duplicar (cada lançamento tem um código único). */
 "use strict";
-const VERSAO = "1.8.0";
+const VERSAO = "1.9.0";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -354,6 +354,101 @@ function ligarDiaC(dias) {
   $$("[data-dia]").forEach(b => b.onclick = () => { guarda.gravar("leite_dia", b.dataset.dia); TELAS.consulta(); });
   const dm = $("#dias-mais"); if (dm) dm.onclick = () => { guarda.gravar("leite_dias_n", guarda.ler("leite_dias_n", 15) + 30); TELAS.consulta(); };
 }
+/* v1.9.0: prestação do leite (só dono). Leite da WM e do Bob vendidos juntos ao queijeiro, nota única.
+   A conta é a mesma do notebook (prestacao_leite.py): coleta do dia X = tarde de X-1 + manhã de X; WM exata
+   (medido − o que não foi); Bob = nota − WM; WM recebe litros × preço e o Bob o resto. O notebook refaz ao registrar.
+   Vai pela fila como "financeiro" (lado "prestacao"): só o dono, sem mudar a caixa postal. */
+const difC = v => v == null || v === "" ? "—" : Math.abs(+v) < 0.05 ? "igual" : `${+v > 0 ? "+" : "−"}${num1(Math.abs(+v))} L ${+v > 0 ? "a maior" : "a menor"}`;
+const isoMais = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+function calcPrest(pz, col, nao, preco, valorNota) {
+  const dias = Object.keys(col).filter(d => col[d] != null).sort().map(d => {
+    const k = (pz.coletas || {})[d] || { wm_medido: 0, wm_desconto: 0, wm_partes: [], tr_informado: null };
+    const desc = nao[d] != null ? nao[d] : k.wm_desconto;
+    const wm = Math.round((k.wm_medido - desc) * 100) / 100, bob = Math.round((col[d] - wm) * 100) / 100;
+    const dif = k.tr_informado != null ? Math.round((bob - k.tr_informado) * 100) / 100 : null;
+    const av = [wm < 0 ? "desconto maior que o medido" : "", bob < 0 ? "queijeiro considerou MENOS que o leite da WM — conferir" : "", k.tr_informado == null ? "sem medição da TR" : ""].filter(Boolean).join("; ");
+    return { d, col: col[d], medido: k.wm_medido, desc, partes: k.wm_partes, wm, bob, inf: k.tr_informado, dif, av };
+  });
+  const tot = dias.reduce((a, x) => a + x.col, 0), wmT = dias.reduce((a, x) => a + x.wm, 0);
+  const com = dias.filter(x => x.inf != null);
+  const valorCalc = Math.round(tot * preco * 100) / 100, valor = valorNota != null ? valorNota : valorCalc;
+  const vWm = Math.round(wmT * preco * 100) / 100;
+  return { dias, tot, wmT, bobT: tot - wmT, infT: com.length ? com.reduce((a, x) => a + x.inf, 0) : null,
+    difT: com.length ? com.reduce((a, x) => a + x.dif, 0) : null, nCom: com.length, valorCalc, valor, vWm, vBob: Math.round((valor - vWm) * 100) / 100,
+    ruim: dias.some(x => x.wm < 0 || x.bob < 0), avNota: valorNota != null && Math.abs(valorNota - valorCalc) >= 0.05 };
+}
+TELAS.prestacao = async () => {
+  if (!ehDono()) return ir("inicio");
+  if (!prop()) return escolherProp(() => mostrar("prestacao"));
+  const { c } = await dadosConsulta();
+  const pz = c.prestacao || {};
+  if (pz.erro) throw new Error(pz.erro);
+  const st = guarda.ler("prest_rascunho", null) || { inicio: pz.proximo_inicio || isoMais(hoje(), -7), n: 7, col: {}, nao: {}, preco: pz.preco != null ? String(pz.preco).replace(".", ",") : "", valor: "", comprador: (pz.compradores[0] || {}).id || "", receb: "eliesio", pag: "", obs: "" };
+  const datas = Array.from({ length: st.n }, (_, i) => isoMais(st.inicio, i)).filter(x => x <= hoje());
+  const ocupado = d => (pz.ocupados || []).some(([a, b]) => d >= a && d <= b);
+  app.innerHTML = `${voltar()}<h1>Prestação do leite</h1>
+    <p class="sub">Nota única do queijeiro com o leite da <b>WM</b> e do <b>Bob</b>. Digite o que ele considerou em cada dia.</p>
+    <form id="pf" class="cartao" novalidate>
+      <label>Comprador</label><select name="comprador">${(pz.compradores || []).map(x => `<option value="${esc(x.id)}" ${st.comprador === x.id ? "selected" : ""}>${esc(x.nome)}</option>`).join("")}</select>
+      <label>Preço por litro (R$)</label><input name="preco" inputmode="decimal" value="${esc(st.preco)}">
+      <div class="linha-2"><div><label>1º dia da nota</label><input type="date" name="inicio" value="${st.inicio}" max="${hoje()}"></div><div><label>Dias</label><select name="n">${[7, 8, 14, 15].map(n => `<option ${st.n === n ? "selected" : ""}>${n}</option>`).join("")}</select></div></div>
+      <table class="tab tab-dia"><tr><th>Dia</th><th class="n">Queijeiro (L)</th><th class="n">WM não foi (L)</th></tr>
+        ${datas.map(d => `<tr><td>${esc(semanaC(d))} ${brData(d).slice(0, 5)}${ocupado(d) ? ` <small class="atrasado">já prestado</small>` : ""}</td><td class="n"><input name="c_${d}" inputmode="decimal" style="width:80px;text-align:right;margin:0" value="${esc(st.col[d] ?? "")}"></td><td class="n"><input name="n_${d}" inputmode="decimal" style="width:80px;text-align:right;margin:0" placeholder="${num1(((pz.coletas || {})[d] || {}).wm_desconto || 0)}" value="${esc(st.nao[d] ?? "")}"></td></tr>`).join("")}</table>
+      <p class="nota">"WM não foi": leite da WM para bezerros, casa, Eliésio ou descarte. Em branco = o que já está lançado (número cinza). A coleta de um dia leva a tarde do dia anterior + a manhã do dia.</p>
+      <label>Valor total da nota (R$)</label><input name="valor" inputmode="decimal" value="${esc(st.valor)}" placeholder="em branco = litros × preço">
+      <label>Quem recebeu o dinheiro</label>${radios("receb", Object.entries(pz.receb || {}), st.receb)}
+      <label>Data do pagamento</label><input type="date" name="pag" value="${esc(st.pag)}" max="${hoje()}">
+      <label>Observação</label><input name="obs" value="${esc(st.obs)}">
+      <button class="btn prim larga" id="p-conf">Conferir a divisão</button><button type="button" class="btn larga" id="p-limpar" style="margin-top:8px">Limpar</button>
+    </form><div id="p-res"></div>`;
+  ligarVoltar();
+  const f = $("#pf");
+  const nume = t => { const x = String(t || "").trim().replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."); return x === "" ? null : Number(x); };
+  const ler = () => {
+    st.comprador = val(f, "comprador"); st.preco = val(f, "preco"); st.valor = val(f, "valor"); st.receb = marcado(f, "receb") || st.receb; st.pag = val(f, "pag"); st.obs = val(f, "obs");
+    datas.forEach(d => { st.col[d] = val(f, "c_" + d); st.nao[d] = val(f, "n_" + d); });
+    guarda.gravar("prest_rascunho", st);
+  };
+  f.inicio.onchange = () => { ler(); if (f.inicio.value) { st.inicio = f.inicio.value; guarda.gravar("prest_rascunho", st); } TELAS.prestacao(); };
+  f.n.onchange = () => { ler(); st.n = +f.n.value; guarda.gravar("prest_rascunho", st); TELAS.prestacao(); };
+  $("#p-limpar").onclick = () => { guarda.gravar("prest_rascunho", null); TELAS.prestacao(); };
+  f.onsubmit = e => {
+    e.preventDefault(); ler();
+    const res = $("#p-res");
+    try {
+      const preco = nume(st.preco); exigir(preco > 0, "Informe o preço por litro.");
+      const col = {}, nao = {};
+      datas.forEach(d => { const v = nume(st.col[d]); if (v != null) { exigir(v >= 0 && v < 5000, `Litros inválidos em ${brData(d)}.`); exigir(!ocupado(d), `${brData(d)} já está numa prestação registrada.`); col[d] = v; } const z = nume(st.nao[d]); if (z != null) nao[d] = z; });
+      exigir(Object.keys(col).length, "Digite o leite que o queijeiro considerou em pelo menos um dia.");
+      exigir(st.receb, "Diga quem recebeu o dinheiro.");
+      const valorNota = nume(st.valor);
+      const r = calcPrest(pz, col, nao, preco, valorNota);
+      const recebeuTxt = st.receb === "wagner" ? `você fica devendo ${real(r.vBob)} ao Bob` : r.vWm > 0 ? `o Bob fica devendo ${real(r.vWm)} a você` : "";
+      res.innerHTML = `<h2>Divisão</h2><div class="cartao">
+        <div class="dia-total"><span>Total da nota</span><b>${real(r.valor)}</b></div><p class="sub">${num1(r.tot)} L × ${real(preco)}</p>
+        ${linhaR("WM — Wagner (" + num1(r.wmT) + " L)", real(r.vWm))}${linhaR("TR — Dr. Bob (" + num1(r.bobT) + " L)", real(r.vBob))}
+        ${linhaR("Bob: queijeiro × Eliésio", r.difT == null ? "sem medição" : difC(r.difT))}
+        ${r.avNota ? `<p class="atrasado">A nota diz ${real(valorNota)}, mas ${num1(r.tot)} L × preço = ${real(r.valorCalc)}. A divisão usa o valor da nota.</p>` : ""}
+        <b class="dia-sub">Dia a dia</b>${tabC(r.dias.map(x => ({ d: semanaC(x.d) + " " + brData(x.d).slice(0, 5), c: num1(x.col), w: num1(x.wm), b: num1(x.bob), e: x.inf == null ? "—" : num1(x.inf), f: difC(x.dif) })), [["d", "Dia"], ["c", "Queij."], ["w", "WM"], ["b", "Bob"], ["e", "Eliésio"], ["f", "Dif. Bob"]])}
+        ${r.dias.filter(x => x.partes.length || x.av).map(x => `<p class="nota">${brData(x.d).slice(0, 5)}: ${esc([x.partes.join(" · "), x.desc ? "não foi " + num1(x.desc) + " L" : "", x.av].filter(Boolean).join(" — "))}</p>`).join("")}
+        <p class="nota">Ao registrar, o notebook lança a receita da WM e da TR${recebeuTxt ? " e, no acerto, " + recebeuTxt : ""}.</p>
+        ${r.ruim ? `<div class="erro">Há dia com leite negativo. Confira a nota antes de enviar.</div>` : `<button class="btn prim larga" id="p-env">Confirmar e enviar</button>`}</div>`;
+      res.scrollIntoView({ behavior: "smooth" });
+      const b = $("#p-env");
+      if (b) b.onclick = () => {
+        const br2 = d => brData(d);
+        const dados = { lado: "prestacao", data: st.pag || datas.filter(d => col[d] != null).slice(-1)[0], dias: Object.keys(col).sort().map(d => `${br2(d)}=${col[d]}`).join(";"),
+          nao_foi: Object.keys(nao).sort().map(d => `${br2(d)}=${nao[d]}`).join(";"), preco: String(preco), valor: valorNota != null ? String(valorNota) : "",
+          comprador: st.comprador, recebido_por: st.receb, obs: st.obs, valor_wm: String(r.vWm), valor_tr: String(r.vBob), categoria_nome: "prestação do leite" };
+        try { enfileirar("financeiro", dados); } catch (er) { aviso(er.message, 6000); return; }
+        guarda.gravar("prest_rascunho", null);
+        app.innerHTML = `<div class="ok"><b>${navigator.onLine ? "Enviando…" : "Guardado no celular."}</b><p>O notebook registra a prestação quando sincronizar (e lança as receitas e o acerto). Ela aparece em Consulta → Prestação depois disso.</p></div>
+          <div class="linha-botoes"><button class="btn prim" id="inicio">Início</button></div>`;
+        $("#inicio").onclick = () => ir("inicio");
+      };
+    } catch (er) { res.innerHTML = `<div class="erro">${esc(er.message)}</div>`; }
+  };
+};
 async function dadosConsulta() {
   if (!ehDono()) throw new Error(visaoFunc() ? "Na visão do funcionário a consulta não aparece. Volte à visão do dono no Início." : "A consulta é só para o dono.");
   if (!prop()) throw new Error("Escolha a propriedade no Início.");
@@ -365,7 +460,7 @@ async function dadosConsulta() {
 TELAS.consulta = async () => {
   const { r, c } = await dadosConsulta();
   const aba = guarda.ler("consulta_aba", "resumo");
-  const ABAS = [["resumo", "Resumo"], ["rebanho", "Rebanho"], ["leite", "Leite"], ["dinheiro", "Dinheiro"], c.estoque ? ["estoque", "Estoque"] : ["gestao", "Acerto"], ...(c.contatos ? [["contatos", "Contatos"]] : [])];
+  const ABAS = [["resumo", "Resumo"], ["rebanho", "Rebanho"], ["leite", "Leite"], ["dinheiro", "Dinheiro"], c.estoque ? ["estoque", "Estoque"] : ["gestao", "Acerto"], ...(c.prestacao ? [["prestacao", "Prestação"]] : []), ...(c.contatos ? [["contatos", "Contatos"]] : [])];
   const p = PROPS[prop()];
   let corpo = "";
   if (aba === "resumo") {
@@ -401,7 +496,7 @@ TELAS.consulta = async () => {
     const pend = fila().filter(x => x.tipo === "financeiro" && x.dados.propriedade === prop());
     const serie = (fz.serie || []).filter(x => x.receita || x.coe);
     corpo = `<button class="btn prim larga" id="lancar-din">✍️ Lançar gasto ou venda</button>
-      ${pend.length ? `<div class="cartao" style="margin-top:10px"><b>${pend.length} lançamento(s) guardado(s) neste celular</b><p class="sub">Ainda não estão nos números abaixo: entram quando tiver sinal e o notebook sincronizar.</p>${pend.map(x => linhaR(`${brData(x.dados.data)} · ${x.dados.lado === "receita" ? "venda" : "gasto"} ${x.dados.categoria_nome || x.dados.categoria}`, "R$ " + x.dados.valor)).join("")}</div>` : ""}
+      ${pend.length ? `<div class="cartao" style="margin-top:10px"><b>${pend.length} lançamento(s) guardado(s) neste celular</b><p class="sub">Ainda não estão nos números abaixo: entram quando tiver sinal e o notebook sincronizar.</p>${pend.map(x => x.dados.lado === "prestacao" ? linhaR(`${brData(x.dados.data)} · prestação do leite`, "WM R$ " + x.dados.valor_wm + " · Bob R$ " + x.dados.valor_tr) : linhaR(`${brData(x.dados.data)} · ${x.dados.lado === "receita" ? "venda" : "gasto"} ${x.dados.categoria_nome || x.dados.categoria}`, "R$ " + x.dados.valor)).join("")}</div>` : ""}
       <h2>Mês ${esc(fz.rotulo || "")}</h2><div class="cartao">${fz.rotulo ? `<p class="sub">${esc(fz.rotulo)}</p>` : ""}${linhaR("Receitas", real(fz.receita))}${linhaR("Custo operacional (COE)", real(fz.coe))}${linhaR("Investimentos", real(fz.inv))}${linhaR("Resultado", real(fz.resultado))}${fz.custo_litro != null ? linhaR("Custo por litro", real(fz.custo_litro)) : ""}${fz.margem_litro != null ? linhaR("Margem por litro", real(fz.margem_litro)) : ""}${fz.custo_litro_vendido != null ? linhaR("Custo por litro vendido", real(fz.custo_litro_vendido)) : ""}${fz.ponto_equilibrio_l != null ? linhaR("Ponto de equilíbrio", num1(fz.ponto_equilibrio_l, 0) + " L (vendeu " + num1(fz.litros_vend, 0) + " L)") : ""}${fz.margem_vaca_mes != null ? linhaR("Margem do leite por vaca/mês", real(fz.margem_vaca_mes)) : ""}</div>
       ${fz.destino && (fz.destino.medido_l || fz.destino.vendido_l) ? `<h2>Destino do leite</h2><div class="cartao">${linhaR("Medido nas vacas", num1(fz.destino.medido_l, 0) + " L")}${linhaR("Vendido", num1(fz.destino.vendido_l, 0) + " L")}${linhaR("Casa", num1(fz.destino.casa_l, 0) + " L" + (fz.destino.casa_kg ? " + " + num1(fz.destino.casa_kg, 0) + " kg" : ""))}${linhaR("Bezerros", num1(fz.destino.bezerros_l, 0) + " L")}${fz.destino.sem_registro_l != null ? linhaR("Sem registro", num1(fz.destino.sem_registro_l, 0) + " L") : ""}</div>` : ""}
       ${serie.length > 1 ? `<h2>Receita × custo por mês (${esc(String(serie[0].mes).slice(-4))})</h2><div class="cartao">${graficoBarras2(serie)}<p class="nota"><span class="leg l-rec"></span> receitas &nbsp; <span class="leg l-coe"></span> custo operacional (sem investimentos)</p></div>` : ""}
@@ -410,6 +505,12 @@ TELAS.consulta = async () => {
       <h2>Por centro de custo</h2><div class="cartao">${(fz.por_centro || []).map(x => linhaR(x.nome || x.centro, "desp. " + real(x.desp) + (x.rec ? " · rec. " + real(x.rec) : ""))).join("") || `<p class="sub">Nada no período.</p>`}</div>
       <h2>Contas em aberto</h2><div class="cartao">${(fz.contas || []).filter(x => x.situacao !== "paga").map(x => `<div class="alerta"><span class="ponto p-${x.dias != null && x.dias < 0 ? "vermelho" : x.dias != null && x.dias <= 7 ? "amarelo" : "azul"}"></span><div><b>${x.tipo === "receber" ? "A receber" : "A pagar"} ${esc(real(x.saldo))}</b><small>${esc(x.descricao || "")}${x.pessoa ? " · " + esc(x.pessoa) : ""} · vence ${esc(x.vencimento)}</small></div></div>`).join("") || `<p class="sub">Nenhuma.</p>`}</div>
       ${(fz.fluxo || []).length ? `<h2>Fluxo de caixa</h2><div class="cartao">${tabC(fz.fluxo.slice().reverse().map(x => ({ mes: x.mes, e: real(x.entradas), s: real(x.saidas), a: real(x.acumulado) })), [["mes", "Mês"], ["e", "Entradas"], ["s", "Saídas"], ["a", "Acumulado"]])}</div>` : ""}`;
+  } else if (aba === "prestacao") {
+    const pz = c.prestacao || {};
+    corpo = pz.erro ? `<div class="erro">${esc(pz.erro)}</div>` : `<button class="btn prim larga" id="nova-prest">✍️ Nova prestação (nota do queijeiro)</button>
+      <h2>Prestações registradas</h2>${(pz.lista || []).length ? pz.lista.map(x => `<details class="dia"><summary><span>${esc(x.id)} · ${brData(x.inicio).slice(0, 5)} a ${brData(x.fim).slice(0, 5)}</span><b>${real(+(x.valor_nota || x.valor_calc))}</b><small>WM ${num1(+x.wm_l)} L ${real(+x.valor_wm)} · Bob ${num1(+x.tr_l)} L ${real(+x.valor_tr)} · Bob ${esc(difC(x.diferenca_tr_l))}</small></summary>
+        ${tabC(x.dias.map(y => ({ d: brData(y.data).slice(0, 5), c: num1(+y.coletado_l), w: num1(+y.wm_l), b: num1(+y.tr_l), e: y.tr_informado_l === "" ? "—" : num1(+y.tr_informado_l), f: difC(y.diferenca_tr_l) })), [["d", "Dia"], ["c", "Queij."], ["w", "WM"], ["b", "Bob"], ["e", "Eliésio"], ["f", "Dif. Bob"]])}
+        <p class="nota">Recebeu: ${esc((pz.receb || {})[x.recebido_por] || x.recebido_por)}${x.data_pagamento ? " em " + brData(x.data_pagamento) : ""}</p></details>`).join("") : `<p class="sub">Nenhuma ainda.</p>`}`;
   } else if (aba === "contatos") {
     const b = guarda.ler("contato_busca", "");
     const sa = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -437,6 +538,7 @@ TELAS.consulta = async () => {
   $$("[data-per]").forEach(x => x.onclick = () => { guarda.gravar("leite_periodo", Number(x.dataset.per)); TELAS.consulta(); });
   ligarDiaC((c.leite && c.leite.dias) || []);
   const ld = $("#lancar-din"); if (ld) ld.onclick = () => ir("dinheiro");
+  const np = $("#nova-prest"); if (np) np.onclick = () => ir("prestacao");
   const ft = $("#fin-todos"); if (ft) ft.onclick = () => { guarda.gravar("fin_todos", !guarda.ler("fin_todos", false)); TELAS.consulta(); };
   $$("[data-ficha]").forEach(x => x.onclick = () => ir("ficha", { brinco: x.dataset.ficha }));
   limparPend(r); encherFotos(app);
