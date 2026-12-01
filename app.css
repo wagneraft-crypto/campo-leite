@@ -219,3 +219,5 @@ details.dia summary::after { content: "›"; grid-column: 2; grid-row: 1; justif
 details.dia summary small { grid-column: 1 / -1; color: var(--txt2, inherit); opacity: .8; }
 details.dia[open] summary b { color: var(--prim); }
 details.dia > :not(summary) { margin-left: 4px; }
+
+.turno-tit{margin:6px 0 2px;font-size:14px;font-weight:600}

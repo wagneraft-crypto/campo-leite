@@ -1,7 +1,7 @@
 /* App de campo — WM e TR - Paquetá (mesma área, rebanhos separados). Telas estáticas; dados vão para a caixa postal no Google do Wagner.
    Sem sinal: guarda no celular (fila) e envia depois, sem duplicar (cada lançamento tem um código único). */
 "use strict";
-const VERSAO = "1.9.0";
+const VERSAO = "1.9.1";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -487,6 +487,7 @@ TELAS.consulta = async () => {
     corpo = `${blocoDiaC((c.leite && c.leite.dias) || [])}<h2>Leite por dia</h2><div class="cartao"><div class="chips">${[[15, "15 dias"], [30, "30 dias"], [60, "60 dias"], [90, "90 dias"]].map(([n, t]) => `<button data-per="${n}" class="${per === n ? "on" : ""}">${t}</button>`).join("")}</div>
       ${pts.length ? graficoLinha(pts, mcs) + `<div class="resumo-linha"><span>Média no período</span><b>${num1(med)} por dia</b></div><div class="resumo-linha"><span>Maior · menor dia</span><b>${num1(Math.max(...vals))} · ${num1(Math.min(...vals))}</b></div>
       <p class="nota">Linha cheia: litros do dia (quando só há a pesagem do leiteiro, os kg). Tracejada: média de 7 dias.${mcs.length ? " Números no gráfico = marcos de manejo (lista abaixo)." : ""}</p>` : `<p class="sub">Sem leite lançado.</p>`}</div>
+      ${blocoTurnosC((c.leite && c.leite.dias) || [], pts.length ? pts[0].d : "", pts.length ? pts[pts.length - 1].d : "")}
       ${mcs.length ? `<h2>Marcos de manejo no período</h2><div class="cartao">${mcs.map((m, i) => linhaR(`${i + 1}. ${brData(m.d)}`, m.txt)).join("")}</div>` : ""}
       <h2>Por mês</h2>${((c.leite && c.leite.mensal) || []).length > 1 ? `<div class="cartao">${barras(c.leite.mensal.slice(-12).map(m => ({ r: mesCurto(m.mes), v: m.media })), "")}<p class="nota">Média por dia em cada mês.</p></div>` : ""}<div class="cartao">${tabC(((c.leite && c.leite.mensal) || []).slice().reverse().map(m => ({ ...m, litros: num1(m.litros, 0), media: num1(m.media), kg: m.kg ? num1(m.kg, 0) : "—" })), [["mes", "Mês"], ["litros", "Litros"], ["media", "Média/dia"], ["kg", "Kg leiteiro"]])}</div>
       ${blocoQualidadeC(c.leite && c.leite.qualidade)}${blocoConcentradoC(c.leite && c.leite.concentrado)}
@@ -596,10 +597,10 @@ const diaN = iso => Math.round(new Date(iso.slice(0, 10) + "T12:00:00").getTime(
 const kR = v => v >= 1000 ? (v / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " mil" : Math.round(v).toLocaleString("pt-BR");
 function escalaY(max) { const bruto = max / 4, p = Math.pow(10, Math.floor(Math.log10(bruto || 1))); const passo = [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= bruto) || bruto; return { passo, topo: passo * 4 }; }
 /* linha do leite por dia + média de 7 dias + marcos de manejo numerados. Tocar no gráfico mostra o dia mais próximo. */
-function graficoLinha(pts, marcos = []) {
-  const W = 340, H = 200, E = 34, D = 8, T = 18, B = 24, w = W - E - D, h = H - T - B;
-  const d0 = diaN(pts[0].d), d1 = Math.max(diaN(pts[pts.length - 1].d), d0 + 1);
-  const { passo, topo } = escalaY(Math.max(...pts.map(p => p.v), 1));
+function graficoLinha(pts, marcos = [], { maxFixo = 0, altura = 200, dataIni = "", dataFim = "", rotulo = "Leite por dia" } = {}) {
+  const W = 340, H = altura, E = 34, D = 8, T = 18, B = 24, w = W - E - D, h = H - T - B;
+  const d0 = diaN(dataIni || pts[0].d), d1 = Math.max(diaN(dataFim || pts[pts.length - 1].d), d0 + 1);
+  const { passo, topo } = escalaY(Math.max(...pts.map(p => p.v), maxFixo, 1));
   const x = d => E + (diaN(d) - d0) / (d1 - d0) * w, y = v => T + h - v / topo * h;
   const grade = [0, 1, 2, 3, 4].map(i => `<line class="g-grade" x1="${E}" x2="${W - D}" y1="${y(i * passo)}" y2="${y(i * passo)}"/><text class="g-txt" x="${E - 4}" y="${y(i * passo) + 4}" text-anchor="end">${num1(i * passo, 1)}</text>`).join("");
   /* buraco de mais de 7 dias sem lançamento: a linha para e recomeça (não inventa os dias do meio) */
@@ -609,7 +610,7 @@ function graficoLinha(pts, marcos = []) {
   const mc = marcos.map((m, i) => `<line class="g-marco" x1="${x(m.d)}" x2="${x(m.d)}" y1="${T}" y2="${T + h}"/><circle class="g-marco-c" cx="${x(m.d)}" cy="${T - 8}" r="7"/><text class="g-marco-t" x="${x(m.d)}" y="${T - 4.5}" text-anchor="middle">${i + 1}</text>`).join("");
   const pontos = pts.length <= 31 ? pts.map(p => `<circle class="g-ponto" cx="${x(p.d).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="2.6"/>`).join("") : "";
   const dados = esc(JSON.stringify(pts.map(p => [p.d, p.v, x(p.d) / W])));
-  return `<div class="grafico" data-pts="${dados}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Leite por dia">${grade}${mc}
+  return `<div class="grafico" data-pts="${dados}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(rotulo)}">${grade}${mc}
     <path class="g-media" d="${caminho(mm)}"/><path class="g-linha" d="${caminho(pts)}"/>${pontos}${rot}<line class="g-cursor" x1="-9" x2="-9" y1="${T}" y2="${T + h}"/></svg>
     <div class="g-leitura">Toque no gráfico para ver o dia.</div></div>`;
 }
@@ -621,6 +622,22 @@ document.addEventListener("click", e => {
   const c = g.querySelector(".g-cursor"); c.setAttribute("x1", p[2] * 340); c.setAttribute("x2", p[2] * 340);
   g.querySelector(".g-leitura").innerHTML = `<b>${brData(p[0])}</b>: ${num1(p[1])}`;
 });
+/* complementares do leite por dia: cada ordenha (manhã e tarde), mesma escala nos dois. Dia lançado como
+   "dia inteiro" não entra (não dá para separar). Dados de consulta.leite.dias (60 dias). */
+function blocoTurnosC(dias, ini, fim) {
+  const sel = dias.filter(x => (!ini || x.d >= ini) && (!fim || x.d <= fim)).slice().reverse();
+  const val = (x, cod) => { const o = (x.ordenhas || []).find(o => o.cod === cod); return o ? o.total : null; };
+  const serie = cod => sel.map(x => ({ d: x.d, v: val(x, cod) })).filter(p => p.v != null);
+  const man = serie("1"), tar = serie("2");
+  if (!tar.length) return "";  /* uma ordenha por dia: não há turnos para separar */
+  const maxT = Math.max(...man.map(p => p.v), ...tar.map(p => p.v), 1);
+  const ini_ = sel.length ? sel[0].d : "", fim_ = sel.length ? sel[sel.length - 1].d : "";
+  const um = (pts, nome) => `<h3 class="turno-tit">${nome}</h3>${pts.length ? graficoLinha(pts, [], { maxFixo: maxT, altura: 160, dataIni: ini_, dataFim: fim_, rotulo: "Leite da " + nome.toLowerCase() })
+    + `<div class="resumo-linha"><span>Média no período</span><b>${num1(pts.reduce((a, b) => a + b.v, 0) / pts.length)} por ordenha</b></div>` : `<p class="sub">Sem lançamento da ${nome.toLowerCase()} no período.</p>`}`;
+  const inteiro = sel.some(x => (x.cods || []).includes("D"));
+  return `<h2>Cada ordenha</h2><div class="cartao">${um(man, "Manhã")}${um(tar, "Tarde")}
+    <p class="nota">Mesma escala nos dois, para comparar.${inteiro ? " Dia lançado como \"dia inteiro\" aparece só no total." : ""}</p></div>`;
+}
 /* receita × custo operacional por mês (barras lado a lado) */
 function graficoBarras2(serie) {
   const W = 340, H = 190, E = 40, D = 4, T = 10, B = 22, w = W - E - D, h = H - T - B;
