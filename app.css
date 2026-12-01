@@ -221,3 +221,12 @@ details.dia[open] summary b { color: var(--prim); }
 details.dia > :not(summary) { margin-left: 4px; }
 
 .turno-tit{margin:6px 0 2px;font-size:14px;font-weight:600}
+
+/* extrato do leite da vaca (v1.10.0) */
+.ext-lista { margin-top: 8px; border-top: 1px solid var(--borda); }
+.ext-dia { padding: 8px 0; border-bottom: 1px solid var(--borda); }
+.ext-l1 { display: flex; gap: 10px; align-items: baseline; }
+.ext-l1 > span:first-child { width: 44px; flex: none; color: var(--txt2); }
+.ext-ord { flex: 1; font-size: 14px; color: var(--txt2); }
+.ext-l1 b { white-space: nowrap; }
+.ext-dia small { display: block; color: var(--txt2); font-size: 13px; margin-top: 2px; }

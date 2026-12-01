@@ -1,7 +1,7 @@
 /* App de campo — WM e TR - Paquetá (mesma área, rebanhos separados). Telas estáticas; dados vão para a caixa postal no Google do Wagner.
    Sem sinal: guarda no celular (fila) e envia depois, sem duplicar (cada lançamento tem um código único). */
 "use strict";
-const VERSAO = "1.9.1";
+const VERSAO = "1.10.0";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -577,6 +577,7 @@ TELAS.ficha = async ({ brinco } = {}) => {
     ${f.carne_ate ? `<div class="erro">Carência da carne até ${esc(f.carne_ate)}</div>` : ""}
     ${(f.alertas || []).length ? `<h2>Próximos passos</h2><div class="cartao">${f.alertas.map(x => `<div class="alerta"><span class="ponto p-${x.atrasado ? "vermelho" : "azul"}"></span><div><b>${esc(x.tipo)} · ${esc(x.data)}</b><small>${esc(x.texto)}</small></div></div>`).join("")}</div>` : ""}
     ${(f.leite30 || []).length ? `<h2>Leite (30 dias)</h2><div class="cartao">${barras(f.leite30.slice().reverse().map(x => ({ r: x.curta || x.data, v: x.litros })), " L")}</div>` : ""}
+    ${f.extrato && (f.extrato.linhas || []).length ? `<h2>Extrato do leite</h2><div class="cartao" id="ext-vaca"></div>` : ""}
     <h2>Cadastro</h2><div class="cartao">${cad.map(([k, v]) => linhaR(k, v)).join("")}${a.observacoes ? `<p class="sub">${esc(a.observacoes)}</p>` : ""}</div>
     ${blocoFamilia(a, c)}
     ${(f.lactacoes || []).length ? `<h2>Lactações</h2><div class="cartao">${tabC(f.lactacoes.map(l => ({ ...l, pl: l.pl305 != null ? num1(l.pl305, 0) + (l.pl305_tipo === "parcial" ? " parc." : "") : (l.pl305_tipo === "faltam lançamentos" ? "falta dado" : "—"), ps: l.persist != null ? l.persist + "%" : "—" })), [["n", "Nº"], ["inicio", "Início"], ["del", "DEL"], ["litros", "Litros"], ["media", "Média"], ["pl", "305 d"], ["ps", "Persist."]])}</div>` : ""}
@@ -585,11 +586,38 @@ TELAS.ficha = async ({ brinco } = {}) => {
     ${(f.ccs || []).length ? `<h2>CCS individual</h2><div class="cartao">${tabC(f.ccs.map(x => ({ d: x.data_br, v: num1(x.ccs, 0) + " mil" + (x.alta ? " ✖" : "") })), [["d", "Data"], ["v", "CCS"]])}</div>` : ""}
     ${(f.pesagens || []).length ? `<h2>Pesagens</h2><div class="cartao">${tabC(f.pesagens.slice().reverse(), [["data_br", "Data"], ["peso", "Kg"], ["metodo", "Método"]])}</div>` : ""}
     ${f.memoria ? `<h2>Ficha (contexto)</h2><div class="cartao pre">${esc(f.memoria.replace(/^#.*\n/, "").trim())}</div>` : ""}`;
+  if ($("#ext-vaca")) extratoVaca($("#ext-vaca"), f.extrato);
   $("#voltar-c").onclick = () => ir("consulta");
   $("#ver-fotos").onclick = () => { guarda.gravar("fotos_volta", "ficha"); ir("fotos", { brinco }); };
   $$("[data-ficha-f]").forEach(x => x.onclick = () => ir("ficha", { brinco: x.dataset.fichaF }));
   encherFotos(app);
 };
+
+/* Extrato do leite da vaca (v1.10.0): dia a dia, só o que foi lançado; filtro 7/15/30 dias, tudo ou outro período.
+   Números de leite.py extrato_leite_vaca() (último ano no resumo). */
+function extratoVaca(box, ex) {
+  const per = guarda.ler("extrato_per", "30");
+  const menos = n => { const t = new Date(hoje() + "T12:00:00"); t.setDate(t.getDate() - (n - 1)); return t.toISOString().slice(0, 10); };
+  const maisAntigo = ex.linhas[ex.linhas.length - 1].d;
+  const ini = per === "outro" ? (box._ini || menos(30)) : per === "tudo" ? maisAntigo : menos(+per);
+  const fim = per === "outro" ? (box._fim || hoje()) : hoje();
+  const ls = ex.linhas.filter(l => l.d >= ini && l.d <= fim);
+  const med = ls.filter(l => l.total != null), tot = med.reduce((s, l) => s + l.total, 0);
+  const rac = ls.filter(l => l.racao_kg != null);
+  const br_ = iso => iso.split("-").reverse().join("/");
+  box.innerHTML = `<div class="chips">${[["7", "7 dias"], ["15", "15 dias"], ["30", "30 dias"], ["tudo", "Tudo"], ["outro", "Outro"]].map(([k, t]) => `<button data-ep="${k}" class="${per === k ? "on" : ""}">${t}</button>`).join("")}</div>
+    ${per === "outro" ? `<div class="linha-2"><div><label>De</label><input type="date" id="ext-ini" value="${ini}" min="${maisAntigo}" max="${hoje()}"></div><div><label>Até</label><input type="date" id="ext-fim" value="${fim}" min="${maisAntigo}" max="${hoje()}"></div></div>` : ""}
+    <p class="sub">${br_(ini)} a ${br_(fim)}</p>
+    ${linhaR("Dias com leite medido", String(med.length))}
+    ${med.length ? linhaR("Total no período", num1(tot) + " L") + linhaR("Média por dia", num1(tot / med.length) + " L") + linhaR("Maior · menor dia", num1(Math.max(...med.map(l => l.total))) + " · " + num1(Math.min(...med.map(l => l.total))) + " L") : ""}
+    ${rac.length ? linhaR("Ração na ordenha", num1(rac.reduce((s, l) => s + l.racao_kg, 0)) + " kg") : ""}
+    ${ls.length ? `<div class="ext-lista">${ls.map(l => `<div class="ext-dia"><div class="ext-l1"><span>${esc(l.data.slice(0, 5))}</span><span class="ext-ord">${ex.colunas.map(([c, n]) => `${esc(n.slice(0, 1))} ${num1(l.por_ordenha[c])}`).join(" · ")}${l.racao_kg != null ? ` · ração ${num1(l.racao_kg)} kg` : ""}</span><b>${l.total == null ? "—" : num1(l.total) + " L"}</b></div>${l.situacoes.length || l.obs.length ? `<small>${esc([...l.situacoes, ...l.obs].join(" · "))}</small>` : ""}</div>`).join("")}</div>`
+      : `<p class="sub">Nada lançado para esta vaca nesse período.</p>`}
+    <p class="nota">Só aparecem os dias com lançamento. ${ex.colunas.map(([, n]) => esc(n.slice(0, 1)) + " = " + esc(n.toLowerCase())).join(", ")}. "—" = sem medição desta vaca.</p>`;
+  $$("[data-ep]", box).forEach(b => b.onclick = () => { guarda.gravar("extrato_per", b.dataset.ep); extratoVaca(box, ex); });
+  const fi = $("#ext-ini", box), ff = $("#ext-fim", box);
+  if (fi) fi.onchange = ff.onchange = () => { box._ini = fi.value || menos(30); box._fim = ff.value || hoje(); if (box._ini > box._fim) [box._ini, box._fim] = [box._fim, box._ini]; extratoVaca(box, ex); };
+}
 
 /* ---------------------------------------------------------------- gráficos (SVG simples, sem biblioteca; v1.6) */
 const mesCurto = m => { const [mm, aa] = String(m).split("/"); return (["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"][Number(mm) - 1] || mm) + "/" + String(aa || "").slice(-2); };
