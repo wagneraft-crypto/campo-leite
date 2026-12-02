@@ -1,7 +1,7 @@
 /* App de campo — WM e TR - Paquetá (mesma área, rebanhos separados). Telas estáticas; dados vão para a caixa postal no Google do Wagner.
    Sem sinal: guarda no celular (fila) e envia depois, sem duplicar (cada lançamento tem um código único). */
 "use strict";
-const VERSAO = "1.10.0";
+const VERSAO = "1.11.0";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -302,7 +302,7 @@ const num1 = (v, d = 1) => v == null || v === "" ? "—" : Number(v).toLocaleStr
 const linhaR = (k, v) => `<div class="resumo-linha"><span>${esc(k)}</span><b>${esc(v)}</b></div>`;
 const tabC = (linhas, cols, vazio = "Nada registrado.") => !linhas || !linhas.length ? `<p class="sub">${vazio}</p>` :
   `<div class="rolagem"><table class="tab"><tr>${cols.map(c => `<th>${esc(c[1])}</th>`).join("")}</tr>${linhas.map(l => `<tr>${cols.map(c => `<td>${esc(l[c[0]] ?? "")}</td>`).join("")}</tr>`).join("")}</table></div>`;
-const barras = (pts, unid) => { const max = Math.max(...pts.map(p => p.v || 0), 1); return `<div class="barras">${pts.map(p => `<div class="barra-l"><span>${esc(p.r)}</span><i style="width:${Math.round((p.v || 0) / max * 100)}%"></i><b>${p.v == null ? "—" : esc(num1(p.v))}${unid}</b></div>`).join("")}</div>`; };
+const barras = (pts, unid, maxFixo = 0) => { const max = Math.max(...pts.map(p => p.v || 0), maxFixo, 1); return `<div class="barras">${pts.map(p => `<div class="barra-l"><span>${esc(p.r)}</span><i style="width:${Math.round((p.v || 0) / max * 100)}%"></i><b>${p.v == null ? "—" : esc(num1(p.v)) + unid}</b></div>`).join("")}</div>`; };
 function blocoQualidadeC(q) {
   if (!q || !(q.meses || []).length) return "";
   const v = (m, k, d) => m[k] == null ? "—" : num1(m[k], d) + ((m.fora || []).includes(k) ? " ✖" : "");
@@ -576,7 +576,7 @@ TELAS.ficha = async ({ brinco } = {}) => {
     <button class="faixa-fotos" id="ver-fotos">${fsF.length ? fsF.map((x, i) => x.mini ? `<img class="${i ? "" : "capa"} tem" src="${esc(x.mini)}" alt="">` : `<img class="${i ? "" : "capa"}" data-foto="${esc(x.id)}_p" alt="">`).join("") : `<span class="mini-foto vazia">📷</span>`}<span>${fsF.length ? fsF.length + " de " + MAX_FOTOS + " fotos ›" : "Colocar foto ›"}</span></button>
     ${f.carne_ate ? `<div class="erro">Carência da carne até ${esc(f.carne_ate)}</div>` : ""}
     ${(f.alertas || []).length ? `<h2>Próximos passos</h2><div class="cartao">${f.alertas.map(x => `<div class="alerta"><span class="ponto p-${x.atrasado ? "vermelho" : "azul"}"></span><div><b>${esc(x.tipo)} · ${esc(x.data)}</b><small>${esc(x.texto)}</small></div></div>`).join("")}</div>` : ""}
-    ${(f.leite30 || []).length ? `<h2>Leite (30 dias)</h2><div class="cartao">${barras(f.leite30.slice().reverse().map(x => ({ r: x.curta || x.data, v: x.litros })), " L")}</div>` : ""}
+    ${(f.leite30 || []).length ? `<h2>Leite (30 dias)</h2><div class="cartao">${barras(f.leite30.slice().reverse().map(x => ({ r: x.curta || x.data, v: x.litros })), " L")}</div>${turnosVaca(f.leite30)}` : ""}
     ${f.extrato && (f.extrato.linhas || []).length ? `<h2>Extrato do leite</h2><div class="cartao" id="ext-vaca"></div>` : ""}
     <h2>Cadastro</h2><div class="cartao">${cad.map(([k, v]) => linhaR(k, v)).join("")}${a.observacoes ? `<p class="sub">${esc(a.observacoes)}</p>` : ""}</div>
     ${blocoFamilia(a, c)}
@@ -592,6 +592,16 @@ TELAS.ficha = async ({ brinco } = {}) => {
   $$("[data-ficha-f]").forEach(x => x.onclick = () => ir("ficha", { brinco: x.dataset.fichaF }));
   encherFotos(app);
 };
+
+/* Cada ordenha da vaca (v1.11.0): manhã e tarde, mesma escala nas duas, para comparar. Só aparece se a vaca tem
+   tarde lançada (lote de 1 ordenha não tem turnos). Dia "dia inteiro" fica só no total. Dados: fichas[b].leite30. */
+function turnosVaca(l30) {
+  if (!l30.some(x => x.tarde != null)) return "";
+  const ls = l30.slice().reverse(), maxT = Math.max(...ls.map(x => Math.max(x.manha || 0, x.tarde || 0)), 1);
+  const um = (k, nome) => `<h3 class="turno-tit">${nome}</h3>${barras(ls.map(x => ({ r: x.curta || x.data, v: x[k] })), " L", maxT)}`;
+  return `<h2>Cada ordenha</h2><div class="cartao">${um("manha", "Manhã")}${um("tarde", "Tarde")}
+    <p class="nota">Mesma escala nas duas, para comparar. "—" = sem lançamento nessa ordenha${ls.some(x => x.dia_inteiro) ? "; dia lançado como \"dia inteiro\" aparece só no total" : ""}.</p></div>`;
+}
 
 /* Extrato do leite da vaca (v1.10.0): dia a dia, só o que foi lançado; filtro 7/15/30 dias, tudo ou outro período.
    Números de leite.py extrato_leite_vaca() (último ano no resumo). */
